@@ -7,6 +7,12 @@ Present structured download cards below article prose or inside a standalone `/d
 - **Embedded & Directory Views**: Bind a resource to a post via `entrySlug` to mount it in `entry:after-prose`, or browse all active resources on the paginated `/downloads` and `/downloads/page/:page` directory (mirrored up to 20 pages across locales).
 - **Admin UI & MCP Tools**: Manage resources with search, status filtering, pagination, and a dynamic mirror link editor (add/remove/reorder), plus 3 MCP tools (`list_downloads`, `upsert_download`, `delete_download`).
 
+## Preview
+
+![Download Panels /downloads catalog with version, size, license, copyable extract code, and mirrors](/screenshots/plugin-downloads-public.webp)
+
+![Download Panels admin list with download counters, visibility toggles, and sorting](/screenshots/plugin-downloads-admin.webp)
+
 ## Installation & Usage
 
 1. Add the repository to `RIN_PLUGINS` in your deployment environment:

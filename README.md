@@ -8,6 +8,12 @@ Official standalone download panels plugin (`manifestVersion: 2`, id `downloads`
 - Admin `list-card` management UI with search, pagination, visibility toggle, and dynamic mirror link editor (add/remove/reorder)
 - 3 MCP tools (`list_downloads`, `upsert_download`, `delete_download`) and 4-locale i18n (`en`, `zh-CN`, `zh-TW`, `ja`)
 
+## Preview
+
+<a href="https://docs.openrin.org/screenshots/plugin-downloads-public.webp"><img src="https://docs.openrin.org/screenshots/plugin-downloads-public-1440w.webp" alt="Download Panels /downloads catalog with version, size, license, copyable extract code, and mirrors" /></a>
+
+<a href="https://docs.openrin.org/screenshots/plugin-downloads-admin.webp"><img src="https://docs.openrin.org/screenshots/plugin-downloads-admin-1440w.webp" alt="Download Panels admin list with download counters, visibility toggles, and sorting" /></a>
+
 ## Documentation
 
 - [中文文档](./docs/zh_CN/index.md)

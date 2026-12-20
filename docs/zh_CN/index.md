@@ -7,6 +7,12 @@
 - **灵活投放与目录页**：可绑定 `entrySlug` 嵌入指定文章末尾，也可在 `/downloads` 与 `/downloads/page/:page` 分页目录页集中展示（最多镜像 20 页）。
 - **管理后台与 MCP**：提供支持搜索、状态筛选、分页与动态镜像增删排序的管理界面，并注册 `list_downloads`、`upsert_download`、`delete_download` 三个 MCP 工具。
 
+## 界面预览
+
+![资源下载 /downloads 目录页，展示版本、体积、协议、提取码复制与多镜像按钮](/screenshots/plugin-downloads-public.webp)
+
+![资源下载面板管理后台列表，支持下载统计与排序管理](/screenshots/plugin-downloads-admin.webp)
+
 ## 安装与使用
 
 1. 在站点部署环境变量 `RIN_PLUGINS` 中添加本仓库：
