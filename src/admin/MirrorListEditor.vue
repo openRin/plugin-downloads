@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAdminI18n } from "@openrin/admin-runtime";
 import { RinButton, RinColumn, RinInput, RinRow, RinSelect } from "@openrin/ui";
-import { ArrowDown, ArrowUp, Cloud, Download, Plus, Trash2 } from "lucide-vue-next";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-vue-next";
 import { computed } from "vue";
 import {
   detectDownloadProvider,
@@ -13,6 +13,7 @@ import {
   resolveMirrorProvider,
 } from "../lib/providers.ts";
 import { type DownloadMirror, MAX_MIRRORS } from "../lib/types.ts";
+import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{
   modelValue: DownloadMirror[];
@@ -96,13 +97,6 @@ function updateProvider(idx: number, value: string | number): void {
 function getPreviewMeta(mirror: DownloadMirror) {
   return getProviderMeta(resolveMirrorProvider(mirror));
 }
-
-function getBadgeSizeClass(monogram: string | null): string {
-  if (!monogram) return "";
-  if (monogram.length >= 3) return "is-xs";
-  if (monogram.length === 2) return "is-sm";
-  return "";
-}
 </script>
 
 <template>
@@ -129,15 +123,12 @@ function getBadgeSizeClass(monogram: string | null): string {
       <div class="dl-mirror-top">
         <span
           class="dl-mirror-badge"
-          :class="getBadgeSizeClass(getPreviewMeta(mirror).monogram)"
           :data-provider="getPreviewMeta(mirror).id"
           :style="{ '--dl-brand': getPreviewMeta(mirror).brandColor }"
           :title="getProviderDefaultLabel(getPreviewMeta(mirror).id, locale)"
           aria-hidden="true"
         >
-          <Cloud v-if="getPreviewMeta(mirror).icon === 'cloud'" :size="14" />
-          <Download v-else-if="getPreviewMeta(mirror).icon === 'download'" :size="14" />
-          <template v-else>{{ getPreviewMeta(mirror).monogram }}</template>
+          <ProviderIcon :provider="getPreviewMeta(mirror).id" :size="15" />
         </span>
 
         <div class="dl-mirror-url">
@@ -243,13 +234,8 @@ function getBadgeSizeClass(monogram: string | null): string {
   border: 1px solid var(--rin-border);
   background: var(--rin-surface-muted);
   color: var(--dl-brand, var(--rin-text));
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 1;
   user-select: none;
 
-  &.is-sm { font-size: 0.65rem; letter-spacing: -0.02em; }
-  &.is-xs { font-size: 0.58rem; letter-spacing: -0.03em; }
   &[data-provider="github"] { color: var(--rin-text); }
 }
 
@@ -262,6 +248,10 @@ function getBadgeSizeClass(monogram: string | null): string {
       border-color: color-mix(in srgb, var(--rin-text) 20%, transparent);
       background: color-mix(in srgb, var(--rin-text) 9%, var(--rin-surface));
     }
+  }
+  :global(.dark) .dl-mirror-badge:not([data-provider="github"]),
+  :global([data-color-mode="dark"]) .dl-mirror-badge:not([data-provider="github"]) {
+    color: color-mix(in srgb, var(--dl-brand, var(--rin-text)) 68%, #fff);
   }
 }
 

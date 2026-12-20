@@ -13,6 +13,8 @@ import {
   type DownloadProvider,
   getProviderMeta,
 } from "../lib/providers.ts";
+import { PROVIDER_ICON_DEFS, PROVIDER_LUCIDE_ICONS } from "../lib/provider-icons.ts";
+import { renderDownloadCard } from "../ssr/download-card.tsx";
 import {
   DOWNLOADS_CACHE_SCOPE,
   DOWNLOADS_EXTRAS_KEY,
@@ -146,6 +148,7 @@ describe("manifest, docs & style guards", () => {
       "admin/DownloadRow.vue",
       "admin/DownloadEditorDialog.vue",
       "admin/MirrorListEditor.vue",
+      "admin/ProviderIcon.vue",
     ]) {
       const content = readFileSync(resolve(root, rel), "utf8");
       expect(content).not.toMatch(/border-left|border-inline-start/);
@@ -157,6 +160,7 @@ describe("manifest, docs & style guards", () => {
       "admin/DownloadRow.vue",
       "admin/DownloadEditorDialog.vue",
       "admin/MirrorListEditor.vue",
+      "admin/ProviderIcon.vue",
     ]) {
       const content = readFileSync(resolve(root, rel), "utf8");
       expect(content).not.toMatch(/tone\s*=\s*["']info["']/);
@@ -271,17 +275,54 @@ describe("URL validation & paths", () => {
     expect(detectDownloadProvider("https://example.com/13", "本地直链")).toBe("direct");
     expect(detectDownloadProvider("https://example.com/14", "Focus App")).toBe("direct");
 
-    // Provider meta contracts
+    // Provider meta & vector icon contracts (zero text monograms)
     for (const id of DOWNLOAD_PROVIDERS) {
       const meta = getProviderMeta(id);
       expect(meta.id).toBe(id);
       expect(meta.brandColor).toMatch(/^#[0-9a-f]{6}$/i);
       expect(meta.defaultLabels["zh-CN"].length).toBeGreaterThan(0);
       expect(meta.defaultLabels.en.length).toBeGreaterThan(0);
+      const hasDef = Boolean(PROVIDER_ICON_DEFS[id]);
+      const hasLucide = Boolean(PROVIDER_LUCIDE_ICONS[id]);
+      expect(hasDef || hasLucide).toBe(true);
+      expect(hasDef && hasLucide).toBe(false);
     }
-    expect(getProviderMeta("direct").icon).toBe("download");
-    expect(getProviderMeta("other").icon).toBe("cloud");
-    expect(getProviderMeta("baidu").monogram).toBe("度");
+    const allProvidersCardHtml = renderNode(
+      renderDownloadCard(
+        {
+          id: 999,
+          slug: "all-providers",
+          title: "All Providers",
+          version: "v1.0",
+          fileSize: "1 MB",
+          license: "MIT",
+          extractCode: null,
+          note: null,
+          entrySlug: null,
+          downloadCount: 0,
+          status: "active",
+          sortOrder: 0,
+          createdAt: "2026-12-20T00:00:00.000Z",
+          updatedAt: "2026-12-20T00:00:00.000Z",
+          mirrors: DOWNLOAD_PROVIDERS.map((p) => ({
+            label: getProviderMeta(p).defaultLabels["zh-CN"],
+            url: `https://example.com/${p}`,
+            provider: p,
+          })),
+        },
+        "zh-CN",
+      ),
+    );
+    const badgeMatches = [
+      ...allProvidersCardHtml.matchAll(
+        /<span class="rin-download-provider-badge"[^>]*>([\s\S]*?)<\/span>/g,
+      ),
+    ];
+    expect(badgeMatches.length).toBe(DOWNLOAD_PROVIDERS.length);
+    for (const match of badgeMatches) {
+      expect(match[1]).toContain("<svg");
+      expect(match[1]).not.toMatch(/[度阿夸蓝城微翼文]/);
+    }
   });
 
   test("route matching and localized path building", () => {
@@ -659,6 +700,7 @@ describe("SSR plugin & island helpers", () => {
       renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
     } as never);
     const dirHtml = renderNode(dirNode as never);
+    expect(dirHtml).not.toContain("已发布的工具、安装包与常用资源目录");
     expect(dirHtml).toContain("rin-downloads-pagination-bar");
     expect(dirHtml).toContain('href="/downloads"');
     expect(dirHtml).toContain('href="/downloads/page/3"');

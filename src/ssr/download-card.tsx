@@ -1,23 +1,14 @@
 /** @jsxImportSource @openrin/jsx */
 import type { SsrNode } from "@openrin/jsx";
 import { Column, Icon, Row, Surface, Text } from "@openrin/ui/ssr";
-import { Cloud, Copy, Download, ExternalLink, HardDrive, KeyRound, Scale } from "lucide";
+import { Copy, Download, ExternalLink, HardDrive, KeyRound, Scale } from "lucide";
 import { getDownloadsCopy } from "../i18n/public.ts";
-import {
-  getProviderMeta,
-  resolveMirrorProvider,
-} from "../lib/providers.ts";
+import { getProviderMeta, resolveMirrorProvider } from "../lib/providers.ts";
 import { type DownloadResourceDTO, isValidHttpUrl } from "../lib/types.ts";
+import { ProviderIcon } from "./provider-icon.tsx";
 
 function formatCount(tpl: string, count: number): string {
   return tpl.replace("{count}", String(Math.max(0, count)));
-}
-
-function getBadgeClass(monogram: string | null): string {
-  if (!monogram) return "rin-download-provider-badge";
-  if (monogram.length >= 3) return "rin-download-provider-badge is-xs";
-  if (monogram.length === 2) return "rin-download-provider-badge is-sm";
-  return "rin-download-provider-badge";
 }
 
 export function renderDownloadCard(resource: DownloadResourceDTO, locale: string): SsrNode {
@@ -109,7 +100,6 @@ export function renderDownloadCard(resource: DownloadResourceDTO, locale: string
               const provider = resolveMirrorProvider(mirror);
               const meta = getProviderMeta(provider);
               const mirrorCode = mirror.extractCode?.trim() || "";
-              const badgeClass = getBadgeClass(meta.monogram);
 
               return (
                 <div
@@ -127,18 +117,12 @@ export function renderDownloadCard(resource: DownloadResourceDTO, locale: string
                     data-rin-island-trigger="downloads:downloads"
                   >
                     <span
-                      class={badgeClass}
+                      class="rin-download-provider-badge"
                       data-provider={provider}
                       style={`--dl-brand: ${meta.brandColor}`}
                       aria-hidden="true"
                     >
-                      {meta.icon === "cloud" ? (
-                        <Icon icon={Cloud} size={15} />
-                      ) : meta.icon === "download" ? (
-                        <Icon icon={Download} size={15} />
-                      ) : (
-                        meta.monogram
-                      )}
+                      <ProviderIcon provider={provider} size={16} />
                     </span>
                     <span class="rin-download-mirror-label">{mirror.label}</span>
                     <span class="rin-download-mirror-action" aria-hidden="true">

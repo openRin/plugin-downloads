@@ -185,15 +185,12 @@
   border: 1px solid var(--rin-border);
   background: var(--rin-surface-muted);
   color: var(--dl-brand, var(--rin-text));
-  font-size: 0.8125rem;
-  font-weight: 700;
-  line-height: 1;
   user-select: none;
 
-  &.is-sm { font-size: 0.6875rem; letter-spacing: -0.02em; }
-  &.is-xs { font-size: 0.625rem; letter-spacing: -0.03em; }
   &[data-provider="github"] { color: var(--rin-text); }
 }
+
+.rin-download-provider-svg { display: block; flex-shrink: 0; }
 
 @supports (color: color-mix(in srgb, red, blue)) {
   .rin-download-provider-badge {
@@ -205,6 +202,8 @@
       background: color-mix(in srgb, var(--rin-text) 9%, var(--rin-surface));
     }
   }
+  [data-color-mode="dark"] .rin-download-provider-badge:not([data-provider="github"]),
+  .dark .rin-download-provider-badge:not([data-provider="github"]) { color: color-mix(in srgb, var(--dl-brand, var(--rin-text)) 68%, #fff); }
 }
 
 .rin-download-mirror-label {
