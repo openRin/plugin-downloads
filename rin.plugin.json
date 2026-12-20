@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 2,
+  "id": "downloads",
+  "kind": "plugin",
+  "name": "Download Panels",
+  "version": "1.0.0",
+  "author": "openRin",
+  "description": "Structured download panels for articles with multi-mirror links, extraction code copy, live download counters, and a /downloads directory",
+  "i18n": {
+    "en": {
+      "name": "Download Panels",
+      "description": "Structured download panels for articles with multi-mirror links, extraction code copy, live download counters, and a /downloads directory"
+    },
+    "zh-CN": {
+      "name": "资源下载面板",
+      "description": "支持多镜像下载链接、一键复制提取码、实时下载计数与独立 /downloads 资源目录页的文章下载面板"
+    },
+    "zh-TW": {
+      "name": "資源下載面板",
+      "description": "支援多鏡像下載連結、一鍵複製提取碼、即時下載計數與獨立 /downloads 資源目錄頁的文章下載面板"
+    },
+    "ja": {
+      "name": "ダウンロードパネル",
+      "description": "複数ミラーリンク、抽出コードのワンクリックコピー、リアルタイムダウンロード数、/downloads 一覧を備えた配布パネル"
+    }
+  },
+  "defaultEnabled": true,
+  "server": "./src/server.ts",
+  "ssr": "./src/ssr.tsx",
+  "admin": "./src/admin.ts",
+  "styles": "./src/styles.less",
+  "migrations": "./src/migrations.ts",
+  "islands": {
+    "downloads": "./src/island.ts"
+  },
+  "serverCapabilities": {
+    "routes": ["/v1/admin/downloads", "/v1/downloads"],
+    "publicReadRoutes": ["/v1/downloads"],
+    "services": ["db", "router", "mcp"]
+  }
+}
