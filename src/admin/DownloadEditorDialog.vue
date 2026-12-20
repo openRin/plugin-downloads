@@ -62,9 +62,20 @@ const hasInvalidMirrorUrl = computed(() =>
 
 const validMirrors = computed(() =>
   mirrors.value
-    .map((m) => ({ label: m.label.trim(), url: m.url.trim() }))
+    .map((m) => {
+      const entry: DownloadMirror = {
+        label: m.label.trim(),
+        url: m.url.trim(),
+      };
+      const code = m.extractCode?.trim();
+      if (code) entry.extractCode = code;
+      if (m.provider) entry.provider = m.provider;
+      return entry;
+    })
     .filter((m) => m.label.length > 0 && isValidHttpUrl(m.url)),
 );
+
+const hasLegacyExtractCode = computed(() => Boolean(props.editing?.extractCode?.trim()));
 
 const canSubmit = computed(
   () =>
@@ -91,8 +102,13 @@ watch(
     sortOrder.value = String(editing?.sortOrder ?? 0);
     mirrors.value =
       editing && editing.mirrors.length > 0
-        ? editing.mirrors.map((m) => ({ label: m.label, url: m.url }))
-        : [{ label: "", url: "" }];
+        ? editing.mirrors.map((m) => ({
+            label: m.label,
+            url: m.url,
+            extractCode: m.extractCode ?? "",
+            provider: m.provider ?? undefined,
+          }))
+        : [{ label: "", url: "", extractCode: "" }];
   },
   { immediate: true },
 );
@@ -148,20 +164,27 @@ function handleSubmit(): void {
           />
         </RinGrid>
 
-        <RinGrid :cols="2" :gap="2">
-          <RinInput
-            v-model="license"
-            :label="t('downloads.licenseLabel')"
-            :placeholder="t('downloads.licensePlaceholder')"
-          />
-          <RinInput
-            v-model="extractCode"
-            :label="t('downloads.extractCodeLabel')"
-            :placeholder="t('downloads.extractCodePlaceholder')"
-          />
-        </RinGrid>
+        <RinInput
+          v-model="license"
+          :label="t('downloads.licenseLabel')"
+          :placeholder="t('downloads.licensePlaceholder')"
+        />
 
         <MirrorListEditor v-model="mirrors" :invalid="hasInvalidMirrorUrl" />
+
+        <details class="dl-legacy-details" :open="hasLegacyExtractCode">
+          <summary class="dl-legacy-summary">
+            {{ t("downloads.legacyExtractCodeToggle") }}
+          </summary>
+          <RinColumn :gap="2" class="dl-legacy-body">
+            <p class="dl-legacy-hint">{{ t("downloads.legacyExtractCodeHint") }}</p>
+            <RinInput
+              v-model="extractCode"
+              :label="t('downloads.extractCodeLabel')"
+              :placeholder="t('downloads.extractCodePlaceholder')"
+            />
+          </RinColumn>
+        </details>
 
         <RinTextarea
           v-model="note"
@@ -209,3 +232,31 @@ function handleSubmit(): void {
     </form>
   </RinDialog>
 </template>
+
+<style scoped lang="less">
+.dl-legacy-details {
+  border: 1px solid var(--rin-border);
+  border-radius: var(--rin-radius-sm, 0.5rem);
+  background: var(--rin-surface);
+  padding: 0.45rem 0.7rem;
+}
+
+.dl-legacy-summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--rin-text-muted);
+  user-select: none;
+}
+
+.dl-legacy-body {
+  padding-top: 0.55rem;
+}
+
+.dl-legacy-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--rin-text-muted);
+}
+</style>

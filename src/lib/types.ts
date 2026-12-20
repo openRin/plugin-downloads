@@ -1,4 +1,5 @@
 import { type InferOutput, v } from "@openrin/contracts";
+import { DOWNLOAD_PROVIDERS, type DownloadProvider, isDownloadProvider } from "./providers.ts";
 
 export const DOWNLOADS_PLUGIN_ID = "downloads";
 export const DOWNLOADS_CACHE_SCOPE = "plugin:downloads";
@@ -29,6 +30,8 @@ export type DownloadStatus = "active" | "hidden";
 export interface DownloadMirror {
   label: string;
   url: string;
+  extractCode?: string | null;
+  provider?: DownloadProvider | null;
 }
 
 export interface DownloadResourceDTO {
@@ -85,10 +88,17 @@ export function parseMirrorsJson(raw: string | null | undefined): DownloadMirror
       const label = typeof candidate.label === "string" ? candidate.label.trim() : "";
       const url = typeof candidate.url === "string" ? candidate.url.trim() : "";
       if (!label || !isValidHttpUrl(url)) continue;
-      out.push({
+      const rawCode =
+        typeof candidate.extractCode === "string" ? candidate.extractCode.trim() : "";
+      const extractCode = rawCode ? rawCode.slice(0, MAX_EXTRACT_CODE_LENGTH) : undefined;
+      const provider = isDownloadProvider(candidate.provider) ? candidate.provider : undefined;
+      const entry: DownloadMirror = {
         label: label.slice(0, MAX_MIRROR_LABEL_LENGTH),
         url,
-      });
+      };
+      if (extractCode) entry.extractCode = extractCode;
+      if (provider) entry.provider = provider;
+      out.push(entry);
       if (out.length >= MAX_MIRRORS) break;
     }
     return out;
@@ -96,6 +106,9 @@ export function parseMirrorsJson(raw: string | null | undefined): DownloadMirror
     return [];
   }
 }
+
+const optionalNullableText = (max: number) =>
+  v.optional(v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(max))));
 
 export const DownloadStatusSchema = v.picklist(["active", "hidden"]);
 
@@ -108,10 +121,9 @@ export const DownloadMirrorSchema = v.object({
     v.maxLength(MAX_MIRROR_URL_LENGTH),
     v.check(isValidHttpUrl, "Mirror URL must start with http:// or https://"),
   ),
+  extractCode: optionalNullableText(MAX_EXTRACT_CODE_LENGTH),
+  provider: v.optional(v.nullable(v.picklist(DOWNLOAD_PROVIDERS))),
 });
-
-const optionalNullableText = (max: number) =>
-  v.optional(v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(max))));
 
 export const CreateDownloadSchema = v.object({
   slug: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(MAX_SLUG_LENGTH))),

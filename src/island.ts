@@ -115,13 +115,13 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function bindDownloadCard(card: HTMLElement): void {
+export function bindDownloadCard(card: HTMLElement): void {
   if (card.dataset.downloadBound === "1") return;
   card.dataset.downloadBound = "1";
 
-  const copyBtn = card.querySelector<HTMLButtonElement>("[data-rin-download-copy]");
-  if (copyBtn) {
-    let resetTimer: number | undefined;
+  const copyButtons = card.querySelectorAll<HTMLButtonElement>("[data-rin-download-copy]");
+  for (const copyBtn of copyButtons) {
+    let resetTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
     copyBtn.addEventListener("click", () => {
       const code = copyBtn.dataset.extractCode ?? "";
       if (!code) return;
@@ -136,11 +136,12 @@ function bindDownloadCard(card: HTMLElement): void {
         copyBtn.dataset.copied = ok ? "true" : "false";
         if (labelEl) labelEl.textContent = message;
         if (liveEl) liveEl.textContent = message;
-        if (resetTimer !== undefined) window.clearTimeout(resetTimer);
-        resetTimer = window.setTimeout(() => {
+        if (resetTimer !== undefined) globalThis.clearTimeout(resetTimer);
+        resetTimer = globalThis.setTimeout(() => {
           copyBtn.dataset.copied = "false";
           if (labelEl) labelEl.textContent = defaultLabel;
           if (liveEl) liveEl.textContent = "";
+          resetTimer = undefined;
         }, 1800);
       });
     });

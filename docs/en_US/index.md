@@ -1,8 +1,9 @@
 # Download Panels
 
-Present structured download cards below article prose or inside a standalone `/downloads` directory with multi-mirror links, one-click extraction code copy, live download counters, zero-extra-RTT entry SSR, and full R2 Static Mirror compatibility.
+Present structured download cards below article prose or inside a standalone `/downloads` directory with multi-mirror links, automatic cloud-drive provider badges, per-mirror one-click extraction code copy, live download counters, zero-extra-RTT entry SSR, and full R2 Static Mirror compatibility.
 
-- **Multi-Mirror & Extraction Code**: Attach multiple strictly validated `http(s)` mirror links per resource (e.g. Direct, GitHub, Cloud Drive) alongside optional version, file size, license, short note, and one-click extraction code copy.
+- **Multi-Mirror, Per-Mirror Codes & Provider Badges**: Attach multiple strictly validated `http(s)` mirror links per resource with automatic brand badge detection for Direct, Baidu Pan, Aliyun Drive, 123Pan, Quark, Lanzou, CTFile, GitHub, Weiyun, Cloud189, 360 Yunpan, UC Drive, Wenshushu, Google Drive, OneDrive, and MEGA (with manual override). Each mirror supports its own optional extraction code while staying backward-compatible with legacy resource-level `extract_code`. When any mirror defines a code, every tile displays an aligned bottom bar (`Code` + `Copy` or `No code`).
+- **Slot Ordering**: Mounted in `entry:after-prose` with `order: -20` so download panels appear above lower-priority notices (such as `plugin-entry-notice` at `order: 50`).
 - **R2 Static Mirror Compatible**: Entry-targeted resources piggyback onto the entry page's D1 `batch` via `extendPageBatch("entry")`. On mount, the zero-Vue vanilla TS island fetches `GET /api/v1/downloads/stats?ids=...` to hydrate live download counts. Click tracking uses `keepalive` / `sendBeacon` with `setCacheScope("none")` and `skipD1Bookmark()` so navigation is never blocked and static mirrors are never busted.
 - **Embedded & Directory Views**: Bind a resource to a post via `entrySlug` to mount it in `entry:after-prose`, or browse all active resources on the paginated `/downloads` and `/downloads/page/:page` directory (mirrored up to 20 pages across locales).
 - **Admin UI & MCP Tools**: Manage resources with search, status filtering, pagination, and a dynamic mirror link editor (add/remove/reorder), plus 3 MCP tools (`list_downloads`, `upsert_download`, `delete_download`).
@@ -22,8 +23,8 @@ RIN_PLUGINS="openRin/plugin-downloads#main"
 ```
 
 2. Redeploy and run plugin migrations, then open **Admin -> Content -> Download Panels**:
-   - Click **New Resource**, enter a title, and add at least one `http://` or `https://` mirror link;
-   - Optionally fill in version, file size, license, extraction code, and a short note;
+   - Click **New Resource**, enter a title, and add at least one `http://` or `https://` mirror link; pasting known cloud-drive URLs auto-detects the provider badge and fills a blank label, and each mirror can carry its own extraction code;
+   - Optionally fill in version, file size, license, and a short note (the legacy shared extraction code remains available under a collapsible fallback section);
    - Optionally set **Target Post Slug** to embed the card after that post's prose;
    - Control directory ordering with **Sort order** and visibility with **Active / Hidden** status.
 
@@ -63,11 +64,11 @@ RIN_PLUGINS="openRin/plugin-downloads#main"
 | Tool | Mutating | Description |
 | --- | --- | --- |
 | `list_downloads` | No | Paginated listing of download resources and counts. |
-| `upsert_download` | Yes | Create or update a resource by `id` or `slug` (validates `http(s)` mirror URLs). |
+| `upsert_download` | Yes | Create or update a resource by `id` or `slug` (validates `http(s)` mirror URLs; accepts optional `extractCode` and `provider`). |
 | `delete_download` | Yes | Delete a download resource by ID. |
 
 ### Database Tables
 
-- `download_resources`: `id`, `slug` (`UNIQUE`), `entry_slug`, `title`, `version`, `file_size`, `license`, `extract_code`, `note`, `mirrors_json`, `download_count`, `status` (`active` / `hidden`), `sort_order`, `created_at`, `updated_at`.
+- `download_resources`: `id`, `slug` (`UNIQUE`), `entry_slug`, `title`, `version`, `file_size`, `license`, `extract_code` (legacy shared fallback), `note`, `mirrors_json` (`label`, `url`, optional `extractCode`, `provider`), `download_count`, `status` (`active` / `hidden`), `sort_order`, `created_at`, `updated_at`.
 
 </details>

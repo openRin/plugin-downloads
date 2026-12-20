@@ -1,10 +1,12 @@
 import type { McpToolDefinition } from "@openrin/plugin-kernel/server";
+import { DOWNLOAD_PROVIDERS, isDownloadProvider } from "../lib/providers.ts";
 import {
   ADMIN_PAGE_SIZE,
   type DownloadMirror,
   DOWNLOADS_CACHE_SCOPE,
   type DownloadStatus,
   isValidHttpUrl,
+  MAX_EXTRACT_CODE_LENGTH,
   MAX_MIRRORS,
   normalizeSlug,
 } from "../lib/types.ts";
@@ -36,7 +38,17 @@ function parseMirrorsArg(raw: unknown): { mirrors: DownloadMirror[]; error?: str
     if (!isValidHttpUrl(url)) {
       return { mirrors: [], error: `Invalid mirror URL (must be http/https): ${url}` };
     }
-    out.push({ label, url });
+    const mirror: DownloadMirror = { label, url };
+    if (typeof obj.extractCode === "string" && obj.extractCode.trim()) {
+      mirror.extractCode = obj.extractCode.trim().slice(0, MAX_EXTRACT_CODE_LENGTH);
+    }
+    if (obj.provider !== undefined && obj.provider !== null) {
+      if (!isDownloadProvider(obj.provider)) {
+        return { mirrors: [], error: `Invalid mirror provider: ${String(obj.provider)}` };
+      }
+      mirror.provider = obj.provider;
+    }
+    out.push(mirror);
     if (out.length > MAX_MIRRORS) {
       return { mirrors: [], error: `At most ${MAX_MIRRORS} mirrors are allowed` };
     }
@@ -113,13 +125,16 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "array",
           minItems: 1,
           maxItems: MAX_MIRRORS,
-          description: "Mirror link list (each item requires label and http(s) url)",
+          description:
+            "Mirror link list (each item requires label and http(s) url; optional extractCode and provider)",
           items: {
             type: "object",
             required: ["label", "url"],
             properties: {
               label: { type: "string" },
               url: { type: "string" },
+              extractCode: { type: "string" },
+              provider: { type: "string", enum: [...DOWNLOAD_PROVIDERS] },
             },
           },
         },

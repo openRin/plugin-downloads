@@ -5,8 +5,14 @@ import { join, resolve } from "node:path";
 import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
 import { jsx, renderNode } from "@openrin/jsx";
 import type { SsrPageDefinition } from "@openrin/plugin-kernel/ssr";
-import { hydrateDownloadStats, sendDownloadHit } from "../island.ts";
+import { bindDownloadCard, hydrateDownloadStats, sendDownloadHit } from "../island.ts";
 import { buildDownloadsHref, matchDownloadsPath } from "../lib/paths.ts";
+import {
+  detectDownloadProvider,
+  DOWNLOAD_PROVIDERS,
+  type DownloadProvider,
+  getProviderMeta,
+} from "../lib/providers.ts";
 import {
   DOWNLOADS_CACHE_SCOPE,
   DOWNLOADS_EXTRAS_KEY,
@@ -184,11 +190,98 @@ describe("URL validation & paths", () => {
     const parsed = parseMirrorsJson(
       JSON.stringify([
         { label: "Direct", url: "https://cdn.example.com/app.zip" },
+        {
+          label: "Baidu",
+          url: "https://pan.baidu.com/s/1abc",
+          extractCode: " b123 ",
+          provider: "baidu",
+        },
+        {
+          label: "BadProvider",
+          url: "https://example.com/ok.zip",
+          extractCode: "   ",
+          provider: "nonexistent",
+        },
         { label: "Evil", url: "javascript:alert(1)" },
         { label: "", url: "https://example.com/no-label.zip" },
       ]),
     );
-    expect(parsed).toEqual([{ label: "Direct", url: "https://cdn.example.com/app.zip" }]);
+    expect(parsed).toEqual([
+      { label: "Direct", url: "https://cdn.example.com/app.zip" },
+      {
+        label: "Baidu",
+        url: "https://pan.baidu.com/s/1abc",
+        extractCode: "b123",
+        provider: "baidu",
+      },
+      { label: "BadProvider", url: "https://example.com/ok.zip" },
+    ]);
+  });
+
+  test("auto-detects mainstream cloud-drive providers from URL hostname and label keywords", () => {
+    expect(DOWNLOAD_PROVIDERS).toHaveLength(17);
+
+    const urlCases: ReadonlyArray<[string, DownloadProvider]> = [
+      ["https://pan.baidu.com/s/1abc", "baidu"],
+      ["https://www.alipan.com/s/xyz", "aliyun"],
+      ["https://www.aliyundrive.com/s/xyz", "aliyun"],
+      ["https://www.123pan.com/s/abc", "pan123"],
+      ["https://www.123684.com/s/abc", "pan123"],
+      ["https://www.123865.com/s/abc", "pan123"],
+      ["https://www.123912.com/s/abc", "pan123"],
+      ["https://www.123pan.cn/s/abc", "pan123"],
+      ["https://pan.quark.cn/s/abc", "quark"],
+      ["https://wwa.lanzouj.com/i123", "lanzou"],
+      ["https://lanzoui.com/i123", "lanzou"],
+      ["https://pan.woozooo.com/i123", "lanzou"],
+      ["https://url12.ctfile.com/f/123", "ctfile"],
+      ["https://www.pipipan.com/f/123", "ctfile"],
+      ["https://github.com/openRin/Rin/releases", "github"],
+      ["https://raw.githubusercontent.com/openRin/Rin/main/README.md", "github"],
+      ["https://share.weiyun.com/abc", "weiyun"],
+      ["https://cloud.189.cn/t/abc", "cloud189"],
+      ["https://yunpan.360.cn/surl/abc", "yunpan360"],
+      ["https://drive.uc.cn/s/abc", "uc"],
+      ["https://www.wenshushu.cn/f/abc", "wenshushu"],
+      ["https://ws28.cn/f/abc", "wenshushu"],
+      ["https://drive.google.com/file/d/abc/view", "gdrive"],
+      ["https://1drv.ms/u/s!abc", "onedrive"],
+      ["https://onedrive.live.com/?id=abc", "onedrive"],
+      ["https://mega.nz/file/abc#key", "mega"],
+      ["https://example.com/archive.zip", "direct"],
+    ];
+
+    for (const [url, expected] of urlCases) {
+      expect(detectDownloadProvider(url), url).toBe(expected);
+    }
+
+    // Label fallbacks
+    expect(detectDownloadProvider("https://example.com/1", "百度网盘备用")).toBe("baidu");
+    expect(detectDownloadProvider("https://example.com/2", "阿里云盘")).toBe("aliyun");
+    expect(detectDownloadProvider("https://example.com/3", "123盘")).toBe("pan123");
+    expect(detectDownloadProvider("https://example.com/4", "夸克分享")).toBe("quark");
+    expect(detectDownloadProvider("https://example.com/5", "蓝奏云")).toBe("lanzou");
+    expect(detectDownloadProvider("https://example.com/6", "城通网盘")).toBe("ctfile");
+    expect(detectDownloadProvider("https://example.com/7", "GitHub Release")).toBe("github");
+    expect(detectDownloadProvider("https://example.com/8", "腾讯微云")).toBe("weiyun");
+    expect(detectDownloadProvider("https://example.com/9", "天翼云")).toBe("cloud189");
+    expect(detectDownloadProvider("https://example.com/10", "360网盘")).toBe("yunpan360");
+    expect(detectDownloadProvider("https://example.com/11", "UC 网盘")).toBe("uc");
+    expect(detectDownloadProvider("https://example.com/12", "文叔叔")).toBe("wenshushu");
+    expect(detectDownloadProvider("https://example.com/13", "本地直链")).toBe("direct");
+    expect(detectDownloadProvider("https://example.com/14", "Focus App")).toBe("direct");
+
+    // Provider meta contracts
+    for (const id of DOWNLOAD_PROVIDERS) {
+      const meta = getProviderMeta(id);
+      expect(meta.id).toBe(id);
+      expect(meta.brandColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(meta.defaultLabels["zh-CN"].length).toBeGreaterThan(0);
+      expect(meta.defaultLabels.en.length).toBeGreaterThan(0);
+    }
+    expect(getProviderMeta("direct").icon).toBe("download");
+    expect(getProviderMeta("other").icon).toBe("cloud");
+    expect(getProviderMeta("baidu").monogram).toBe("度");
   });
 
   test("route matching and localized path building", () => {
@@ -367,18 +460,38 @@ describe("HTTP routes & MCP tools", () => {
     );
     expect(badMirror.isError).toBe(true);
 
+    const badProvider = await byName.get("upsert_download")!.execute(
+      {
+        title: "BadProvider",
+        mirrors: [{ label: "X", url: "https://example.com/a.zip", provider: "unknown-drive" }],
+      },
+      mcpCtx,
+    );
+    expect(badProvider.isError).toBe(true);
+
     const upCreate = await byName.get("upsert_download")!.execute(
       {
         slug: "mcp-pack",
         title: "MCP Asset Pack",
         entrySlug: "mcp-post",
-        mirrors: [{ label: "GitHub", url: "https://github.com/openRin/Rin" }],
+        mirrors: [
+          {
+            label: "Baidu",
+            url: "https://pan.baidu.com/s/1mcp",
+            extractCode: "m888",
+            provider: "baidu",
+          },
+          { label: "GitHub", url: "https://github.com/openRin/Rin" },
+        ],
       },
       mcpCtx,
     );
     expect(upCreate.mutated).toBe(true);
     expect(upCreate.cacheScope).toBe(DOWNLOADS_CACHE_SCOPE);
-    const mcpId = (upCreate.data as { item: { id: number } }).item.id;
+    const mcpItem = (upCreate.data as { item: { id: number; mirrors: Array<{ extractCode?: string | null; provider?: string | null }> } }).item;
+    expect(mcpItem.mirrors[0]?.extractCode).toBe("m888");
+    expect(mcpItem.mirrors[0]?.provider).toBe("baidu");
+    const mcpId = mcpItem.id;
 
     const upUpdate = await byName.get("upsert_download")!.execute(
       { slug: "mcp-pack", version: "v2.0.0" },
@@ -429,7 +542,10 @@ describe("SSR plugin & island helpers", () => {
     }
 
     const pages = new Map<string, MirrorableSsrPageDefinition<unknown>>();
-    const slots = new Map<string, (ctx: Record<string, unknown>) => unknown>();
+    const slots = new Map<
+      string,
+      { fn: (ctx: Record<string, unknown>) => unknown; options?: { order?: number } }
+    >();
     let batchContributor:
       | ((args: { db: RinD1Database; params: Record<string, unknown> }) => {
           statements: RinD1PreparedStatement[];
@@ -446,8 +562,12 @@ describe("SSR plugin & island helpers", () => {
               batchContributor = fn;
               return () => {};
             },
-            addSlot: (name: string, fn: (ctx: Record<string, unknown>) => unknown) => {
-              slots.set(name, fn);
+            addSlot: (
+              name: string,
+              fn: (ctx: Record<string, unknown>) => unknown,
+              options?: { order?: number },
+            ) => {
+              slots.set(name, { fn, options });
               return () => {};
             },
             addPage: (def: SsrPageDefinition<unknown>) => {
@@ -460,6 +580,8 @@ describe("SSR plugin & island helpers", () => {
       } as never,
       {} as never,
     );
+
+    expect(slots.get("entry:after-prose")?.options?.order).toBe(-20);
 
     expect(batchContributor).not.toBeNull();
     const contrib = batchContributor!({
@@ -475,7 +597,8 @@ describe("SSR plugin & island helpers", () => {
     const extras = state.extras as Record<string, unknown[]>;
     expect(extras[DOWNLOADS_EXTRAS_KEY]).toHaveLength(1);
 
-    const slotNode = slots.get("entry:after-prose")!({
+    // Legacy top-level extractCode renders above grid when no mirror sets its own code
+    const slotNode = slots.get("entry:after-prose")!.fn({
       mode: "entry",
       site: { locale: "en" },
       model: { extras },
@@ -484,8 +607,38 @@ describe("SSR plugin & island helpers", () => {
     const slotHtml = renderNode(slotNode as never);
     expect(slotHtml).toContain("Starter Archive");
     expect(slotHtml).toContain(`data-download-id="${targeted.id}"`);
+    expect(slotHtml).toContain("rin-download-extract");
+    expect(slotHtml).toContain("rin-download-mirrors-grid");
     expect(slotHtml).toContain("9k2m");
+    expect(slotHtml).toContain("--dl-brand:");
     expect(slotHtml).toContain('data-island="downloads:downloads"');
+
+    // Per-mirror extract codes render bottom bar across ALL tiles and suppress legacy top-level bar
+    const multiCode = await createDownload(db, {
+      title: "Multi Mirror Pack",
+      extractCode: "legacy-ignored",
+      mirrors: [
+        { label: "百度云盘", url: "https://pan.baidu.com/s/123", extractCode: "bd99" },
+        { label: "夸克网盘", url: "https://pan.quark.cn/s/456", extractCode: "qk77" },
+        { label: "本地下载", url: "https://cdn.example.com/file.zip" },
+      ],
+    });
+    const multiNode = slots.get("entry:after-prose")!.fn({
+      mode: "entry",
+      site: { locale: "zh-CN" },
+      model: { extras: { [DOWNLOADS_EXTRAS_KEY]: [multiCode] } },
+      renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+    });
+    const multiHtml = renderNode(multiNode as never);
+    expect(multiHtml).not.toContain("rin-download-extract\"");
+    expect(multiHtml).not.toContain("legacy-ignored");
+    expect(multiHtml).toContain('data-provider="baidu"');
+    expect(multiHtml).toContain('data-provider="quark"');
+    expect(multiHtml).toContain('data-provider="direct"');
+    expect(multiHtml).toContain('data-extract-code="bd99"');
+    expect(multiHtml).toContain('data-extract-code="qk77"');
+    expect(multiHtml).toContain("免提取码");
+    expect(multiHtml.match(/rin-download-mirror-code-bar/g)?.length).toBe(3);
 
     const dirPage = pages.get("downloads")!;
     expect(dirPage.pluginId).toBe("downloads");
@@ -550,5 +703,81 @@ describe("SSR plugin & island helpers", () => {
     });
     expect(hitUrl).toBe(`/api/v1/downloads/${targeted.id}/hit`);
     expect(hitKeepalive).toBe(true);
+  });
+
+  test("bindDownloadCard binds all per-mirror copy buttons with independent state", async () => {
+    const copiedValues: string[] = [];
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        clipboard: {
+          writeText: async (text: string) => {
+            copiedValues.push(text);
+          },
+        },
+      },
+    });
+
+    try {
+      const makeBtn = (code: string) => {
+        const listeners: Record<string, Array<() => void>> = {};
+        const labelEl = { textContent: "Copy" };
+        const btn = {
+          dataset: { extractCode: code, copied: "false" } as Record<string, string>,
+          addEventListener(event: string, cb: () => void) {
+            (listeners[event] ??= []).push(cb);
+          },
+          querySelector(sel: string) {
+            return sel === "[data-rin-download-copy-label]" ? labelEl : null;
+          },
+          click() {
+            for (const cb of listeners.click ?? []) cb();
+          },
+          labelEl,
+        };
+        return btn;
+      };
+
+      const btn1 = makeBtn("code-a");
+      const btn2 = makeBtn("code-b");
+      const liveEl = { textContent: "" };
+      const card = {
+        dataset: {
+          copyLabel: "Copy",
+          copiedLabel: "Copied",
+          copyFailedLabel: "Copy failed",
+        } as Record<string, string>,
+        querySelectorAll(sel: string) {
+          if (sel === "[data-rin-download-copy]") return [btn1, btn2];
+          return [];
+        },
+        querySelector(sel: string) {
+          return sel === "[data-rin-download-live]" ? liveEl : null;
+        },
+      };
+
+      bindDownloadCard(card as unknown as HTMLElement);
+      expect(card.dataset.downloadBound).toBe("1");
+
+      btn1.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(copiedValues).toEqual(["code-a"]);
+      expect(btn1.dataset.copied).toBe("true");
+      expect(btn1.labelEl.textContent).toBe("Copied");
+      expect(btn2.dataset.copied).toBe("false");
+      expect(btn2.labelEl.textContent).toBe("Copy");
+
+      btn2.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(copiedValues).toEqual(["code-a", "code-b"]);
+      expect(btn1.dataset.copied).toBe("true");
+      expect(btn2.dataset.copied).toBe("true");
+      expect(btn2.labelEl.textContent).toBe("Copied");
+    } finally {
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNav });
+    }
   });
 });

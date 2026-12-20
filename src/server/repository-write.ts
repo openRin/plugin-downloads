@@ -1,4 +1,5 @@
 import type { RinD1Database } from "@openrin/contracts";
+import { isDownloadProvider } from "../lib/providers.ts";
 import {
   cleanNullableText,
   type DownloadMirror,
@@ -6,6 +7,7 @@ import {
   type DownloadStatus,
   generateDownloadSlug,
   isValidHttpUrl,
+  MAX_EXTRACT_CODE_LENGTH,
   MAX_MIRROR_LABEL_LENGTH,
   MAX_MIRRORS,
   normalizeSlug,
@@ -37,7 +39,11 @@ function sanitizeMirrors(mirrors: readonly DownloadMirror[]): DownloadMirror[] {
     const label = m.label.trim().slice(0, MAX_MIRROR_LABEL_LENGTH);
     const url = m.url.trim();
     if (!label || !isValidHttpUrl(url)) continue;
-    out.push({ label, url });
+    const rawCode = typeof m.extractCode === "string" ? m.extractCode.trim() : "";
+    const entry: DownloadMirror = { label, url };
+    if (rawCode) entry.extractCode = rawCode.slice(0, MAX_EXTRACT_CODE_LENGTH);
+    if (isDownloadProvider(m.provider)) entry.provider = m.provider;
+    out.push(entry);
     if (out.length >= MAX_MIRRORS) break;
   }
   return out;

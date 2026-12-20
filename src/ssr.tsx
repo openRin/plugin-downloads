@@ -117,32 +117,36 @@ export const downloadsSsrPlugin = defineSsrPlugin({
     );
 
     ctx.onDispose(
-      ssr.addSlot("entry:after-prose", ({ mode, site, model, renderIsland }) => {
-        if (mode !== "entry") return null;
-        const extras =
-          model.extras && typeof model.extras === "object"
-            ? (model.extras as Record<string, unknown>)
-            : undefined;
-        const resources = Array.isArray(extras?.[DOWNLOADS_EXTRAS_KEY])
-          ? (extras[DOWNLOADS_EXTRAS_KEY] as DownloadResourceDTO[])
-          : [];
-        if (resources.length === 0) return null;
+      ssr.addSlot(
+        "entry:after-prose",
+        ({ mode, site, model, renderIsland }) => {
+          if (mode !== "entry") return null;
+          const extras =
+            model.extras && typeof model.extras === "object"
+              ? (model.extras as Record<string, unknown>)
+              : undefined;
+          const resources = Array.isArray(extras?.[DOWNLOADS_EXTRAS_KEY])
+            ? (extras[DOWNLOADS_EXTRAS_KEY] as DownloadResourceDTO[])
+            : [];
+          if (resources.length === 0) return null;
 
-        const siteView = site as unknown as ThemeSiteViewModel;
-        const locale = typeof siteView.locale === "string" ? siteView.locale : "zh-CN";
-        const ids = resources.map((r) => r.id);
+          const siteView = site as unknown as ThemeSiteViewModel;
+          const locale = typeof siteView.locale === "string" ? siteView.locale : "zh-CN";
+          const ids = resources.map((r) => r.id);
 
-        return (
-          <Column gap={4} class="rin-entry-downloads" data-rin-downloads-group="">
-            {resources.map((resource) => renderDownloadCard(resource, locale))}
-            {renderIsland({
-              name: "downloads:downloads",
-              hydrate: "idle",
-              props: { ids, locale },
-            }) as SsrNode}
-          </Column>
-        );
-      }),
+          return (
+            <Column gap={4} class="rin-entry-downloads" data-rin-downloads-group="">
+              {resources.map((resource) => renderDownloadCard(resource, locale))}
+              {renderIsland({
+                name: "downloads:downloads",
+                hydrate: "idle",
+                props: { ids, locale },
+              }) as SsrNode}
+            </Column>
+          );
+        },
+        { order: -20 },
+      ),
     );
 
     const downloadsPageDef: MirrorableSsrPageDefinition<DownloadsPageData> = {
