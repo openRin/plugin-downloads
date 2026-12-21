@@ -74,6 +74,29 @@ export async function getDownloadBySlug(
   return row ? toDownloadDto(row) : null;
 }
 
+export async function getActiveDownloadsBySlugs(
+  db: RinD1Database,
+  slugs: readonly string[],
+): Promise<Map<string, DownloadResourceDTO>> {
+  const unique = [...new Set(slugs.map((s) => s.trim()).filter(Boolean))];
+  const map = new Map<string, DownloadResourceDTO>();
+  if (unique.length === 0) return map;
+  const placeholders = unique.map(() => "?").join(", ");
+  const res = await db
+    .prepare(
+      `SELECT ${SELECT_COLUMNS}
+       FROM download_resources
+       WHERE status = 'active' AND slug IN (${placeholders})`,
+    )
+    .bind(...unique)
+    .all<DownloadRow>();
+  for (const row of res.results ?? []) {
+    const dto = toDownloadDto(row);
+    map.set(dto.slug, dto);
+  }
+  return map;
+}
+
 export async function listDownloads(
   db: RinD1Database,
   params: {

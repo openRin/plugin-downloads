@@ -1,7 +1,13 @@
 import { toastApiError, useAdminI18n } from "@openrin/admin-runtime";
 import { confirmDialog, toast } from "@openrin/ui";
 import { onMounted, ref } from "vue";
-import { ADMIN_PAGE_SIZE, type DownloadResourceDTO, type DownloadStatus } from "../lib/types.ts";
+import {
+  ADMIN_PAGE_SIZE,
+  DEFAULT_DOWNLOADS_SETTINGS,
+  type DownloadResourceDTO,
+  type DownloadStatus,
+  type DownloadsSettings,
+} from "../lib/types.ts";
 import { type DownloadPayload, downloadsApi } from "./api.ts";
 
 export function useDownloadsAdmin() {
@@ -19,6 +25,38 @@ export function useDownloadsAdmin() {
   const dialogOpen = ref(false);
   const editingItem = ref<DownloadResourceDTO | null>(null);
   const saving = ref(false);
+
+  const settings = ref<DownloadsSettings>({ ...DEFAULT_DOWNLOADS_SETTINGS });
+  const settingsOpen = ref(false);
+  const savingSettings = ref(false);
+
+  async function loadSettings(): Promise<void> {
+    try {
+      const res = await downloadsApi.getSettings();
+      settings.value = { showPublicPage: Boolean(res.settings?.showPublicPage) };
+    } catch (err) {
+      toastApiError(err, t("downloads.settingsTitle"));
+    }
+  }
+
+  function openSettings(): void {
+    settingsOpen.value = true;
+  }
+
+  async function saveSettings(next: DownloadsSettings): Promise<void> {
+    if (savingSettings.value) return;
+    savingSettings.value = true;
+    try {
+      const res = await downloadsApi.updateSettings(next);
+      settings.value = { showPublicPage: Boolean(res.settings?.showPublicPage) };
+      settingsOpen.value = false;
+      toast.success(t("downloads.settingsSaved"));
+    } catch (err) {
+      toastApiError(err, t("downloads.saveFailed"));
+    } finally {
+      savingSettings.value = false;
+    }
+  }
 
   async function loadItems(targetPage = page.value): Promise<void> {
     loading.value = true;
@@ -119,6 +157,7 @@ export function useDownloadsAdmin() {
 
   onMounted(() => {
     void loadItems(1);
+    void loadSettings();
   });
 
   return {
@@ -135,6 +174,9 @@ export function useDownloadsAdmin() {
     dialogOpen,
     editingItem,
     saving,
+    settings,
+    settingsOpen,
+    savingSettings,
     handleSearch,
     handleStatusChange,
     goToPage,
@@ -143,5 +185,7 @@ export function useDownloadsAdmin() {
     saveItem,
     toggleStatus,
     removeItem,
+    openSettings,
+    saveSettings,
   };
 }

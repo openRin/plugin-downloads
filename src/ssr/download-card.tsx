@@ -1,17 +1,21 @@
 /** @jsxImportSource @openrin/jsx */
 import type { SsrNode } from "@openrin/jsx";
 import { Column, Icon, Row, Surface, Text } from "@openrin/ui/ssr";
-import { Copy, Download, ExternalLink, HardDrive, KeyRound, Scale } from "lucide";
+import { Copy, Download, ExternalLink, FileText, HardDrive, KeyRound, Scale } from "lucide";
 import { getDownloadsCopy } from "../i18n/public.ts";
 import { getProviderMeta, resolveMirrorProvider } from "../lib/providers.ts";
-import { type DownloadResourceDTO, isValidHttpUrl } from "../lib/types.ts";
+import { type DownloadResourceDTO, isValidHttpUrl, type RelatedEntryLink } from "../lib/types.ts";
 import { ProviderIcon } from "./provider-icon.tsx";
 
 function formatCount(tpl: string, count: number): string {
   return tpl.replace("{count}", String(Math.max(0, count)));
 }
 
-export function renderDownloadCard(resource: DownloadResourceDTO, locale: string): SsrNode {
+export function renderDownloadCard(
+  resource: DownloadResourceDTO,
+  locale: string,
+  relatedEntries?: readonly RelatedEntryLink[],
+): SsrNode {
   const copy = getDownloadsCopy(locale);
   const safeMirrors = resource.mirrors.filter((m) => isValidHttpUrl(m.url));
   const countLabel = formatCount(copy.downloadsCount, resource.downloadCount);
@@ -158,6 +162,22 @@ export function renderDownloadCard(resource: DownloadResourceDTO, locale: string
                 </div>
               );
             })}
+          </div>
+        ) : null}
+
+        {relatedEntries && relatedEntries.length > 0 ? (
+          <div class="rin-download-related">
+            <span class="rin-download-related-label">
+              <Icon icon={FileText} size={13} />
+              <span>{copy.relatedEntry}</span>
+            </span>
+            <div class="rin-download-related-links">
+              {relatedEntries.map((entry) => (
+                <a key={entry.entryId} href={entry.href} class="rin-download-related-link">
+                  {entry.title}
+                </a>
+              ))}
+            </div>
           </div>
         ) : null}
 

@@ -150,10 +150,10 @@ export async function toggleDownloadStatus(
   return updateDownload(db, id, { status: nextStatus });
 }
 
-export async function deleteDownload(db: RinD1Database, id: number): Promise<boolean> {
+export async function deleteDownload(db: RinD1Database, id: number): Promise<string | null> {
   const row = await db
-    .prepare("DELETE FROM download_resources WHERE id = ? RETURNING id")
+    .prepare("DELETE FROM download_resources WHERE id = ? RETURNING slug")
     .bind(id)
-    .first<{ id: number }>();
-  return row !== null;
+    .first<{ slug: string }>();
+  return row?.slug ?? null;
 }

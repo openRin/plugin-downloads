@@ -2,12 +2,13 @@
 import { useTopbarPublicLink } from "@openrin/admin-runtime";
 import { AdminListState, AdminPagination } from "@openrin/admin-ui";
 import { RinButton, RinColumn, RinInput, RinRow, RinSelect } from "@openrin/ui";
-import { Plus } from "lucide-vue-next";
+import { Plus, Settings2 } from "lucide-vue-next";
 import { computed, defineAsyncComponent } from "vue";
 import DownloadRow from "./DownloadRow.vue";
 import { useDownloadsAdmin } from "./use-downloads.ts";
 
 const DownloadEditorDialog = defineAsyncComponent(() => import("./DownloadEditorDialog.vue"));
+const DownloadSettingsDialog = defineAsyncComponent(() => import("./DownloadSettingsDialog.vue"));
 
 const {
   t,
@@ -23,6 +24,9 @@ const {
   dialogOpen,
   editingItem,
   saving,
+  settings,
+  settingsOpen,
+  savingSettings,
   handleSearch,
   handleStatusChange,
   goToPage,
@@ -31,6 +35,8 @@ const {
   saveItem,
   toggleStatus,
   removeItem,
+  openSettings,
+  saveSettings,
 } = useDownloadsAdmin();
 
 const statusOptions = computed(() => [
@@ -39,12 +45,16 @@ const statusOptions = computed(() => [
   { value: "hidden", label: t("downloads.statusHidden") },
 ]);
 
-useTopbarPublicLink(() => ({
-  href: "/downloads",
-  label: t("downloads.visitPage"),
-  title: t("downloads.visitPage"),
-  icon: "external-link",
-}));
+useTopbarPublicLink(() =>
+  settings.value.showPublicPage
+    ? {
+        href: "/downloads",
+        label: t("downloads.visitPage"),
+        title: t("downloads.visitPage"),
+        icon: "external-link",
+      }
+    : null,
+);
 </script>
 
 <template>
@@ -67,10 +77,16 @@ useTopbarPublicLink(() => ({
         </div>
       </RinRow>
 
-      <RinButton variant="primary" size="sm" @click="openCreate">
-        <Plus :size="14" />
-        <span>{{ t("downloads.newResource") }}</span>
-      </RinButton>
+      <RinRow :gap="2" align="center" class="dl-toolbar-actions">
+        <RinButton variant="secondary" size="sm" @click="openSettings">
+          <Settings2 :size="14" />
+          <span>{{ t("downloads.settingsButton") }}</span>
+        </RinButton>
+        <RinButton variant="primary" size="sm" @click="openCreate">
+          <Plus :size="14" />
+          <span>{{ t("downloads.newResource") }}</span>
+        </RinButton>
+      </RinRow>
     </RinRow>
 
     <AdminListState
@@ -108,6 +124,14 @@ useTopbarPublicLink(() => ({
       :saving="saving"
       @submit="saveItem"
     />
+
+    <DownloadSettingsDialog
+      v-if="settingsOpen"
+      v-model:open="settingsOpen"
+      :settings="settings"
+      :saving="savingSettings"
+      @submit="saveSettings"
+    />
   </RinColumn>
 </template>
 
@@ -125,6 +149,10 @@ useTopbarPublicLink(() => ({
 
 .dl-status-select {
   width: 9.5rem;
+  flex-shrink: 0;
+}
+
+.dl-toolbar-actions {
   flex-shrink: 0;
 }
 </style>

@@ -3,8 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
+import { Router } from "@openrin/contracts/router";
 import { jsx, renderNode } from "@openrin/jsx";
-import type { SsrPageDefinition } from "@openrin/plugin-kernel/ssr";
+import {
+  PROSE_EMBEDS_EXTRAS_KEY,
+  type SsrPageDefinition,
+  type SsrProseEmbedProvider,
+} from "@openrin/plugin-kernel/ssr";
+import type { ServerEnv } from "@openrin/server";
 import { AppError } from "@openrin/server/errors";
 import manifest from "../../rin.plugin.json" with { type: "json" };
 import { bindDownloadCard, hydrateDownloadStats, sendDownloadHit } from "../island.ts";
@@ -147,6 +153,9 @@ describe("manifest, docs & style guards", () => {
       "admin/DownloadsPage.vue",
       "admin/DownloadRow.vue",
       "admin/DownloadEditorDialog.vue",
+      "admin/DownloadSettingsDialog.vue",
+      "admin/DownloadInsertDialog.vue",
+      "admin/DownloadToolbarButton.vue",
       "admin/MirrorListEditor.vue",
       "admin/ProviderIcon.vue",
     ]) {
@@ -159,6 +168,9 @@ describe("manifest, docs & style guards", () => {
       "admin/DownloadsPage.vue",
       "admin/DownloadRow.vue",
       "admin/DownloadEditorDialog.vue",
+      "admin/DownloadSettingsDialog.vue",
+      "admin/DownloadInsertDialog.vue",
+      "admin/DownloadToolbarButton.vue",
       "admin/MirrorListEditor.vue",
       "admin/ProviderIcon.vue",
     ]) {
@@ -391,8 +403,9 @@ describe("repository CRUD & atomic hit counter", () => {
     });
     expect(adminSearch.total).toBe(1);
 
-    expect(await deleteDownload(db, item.id)).toBe(true);
+    expect(await deleteDownload(db, item.id)).toBe("rin-desktop");
     expect(await getDownloadById(db, item.id)).toBeNull();
+    expect(await deleteDownload(db, item.id)).toBeNull();
   });
 });
 
@@ -529,7 +542,7 @@ describe("HTTP routes & MCP tools", () => {
       mcpCtx,
     );
     expect(upCreate.mutated).toBe(true);
-    expect(upCreate.cacheScope).toBe(DOWNLOADS_CACHE_SCOPE);
+    expect(upCreate.cacheScope).toBe(`${DOWNLOADS_CACHE_SCOPE}|embed:download:mcp-pack`);
     const mcpItem = (
       upCreate.data as {
         item: {
@@ -546,18 +559,26 @@ describe("HTTP routes & MCP tools", () => {
       .get("upsert_download")!
       .execute({ slug: "mcp-pack", version: "v2.0.0" }, mcpCtx);
     expect(upUpdate.mutated).toBe(true);
+    expect(upUpdate.cacheScope).toBe(`${DOWNLOADS_CACHE_SCOPE}|embed:download:mcp-pack`);
     expect((upUpdate.data as { action: string; item: { version: string } }).action).toBe("updated");
     expect((upUpdate.data as { item: { version: string } }).item.version).toBe("v2.0.0");
+
+    const upRename = await byName
+      .get("upsert_download")!
+      .execute({ id: mcpId, slug: "mcp-pack-renamed" }, mcpCtx);
+    expect(upRename.mutated).toBe(true);
+    expect(upRename.cacheScope).toBe(`${DOWNLOADS_CACHE_SCOPE}|embed:download`);
 
     const listRes = await byName.get("list_downloads")!.execute({ entrySlug: "mcp-post" }, mcpCtx);
     expect((listRes.data as { items: unknown[] }).items).toHaveLength(1);
 
     const delRes = await byName.get("delete_download")!.execute({ id: mcpId }, mcpCtx);
     expect(delRes.mutated).toBe(true);
-    expect(delRes.cacheScope).toBe(DOWNLOADS_CACHE_SCOPE);
+    expect(delRes.cacheScope).toBe(`${DOWNLOADS_CACHE_SCOPE}|embed:download:mcp-pack-renamed`);
 
     const adminSrc = readFileSync(resolve(import.meta.dir, "../server/routes-admin.ts"), "utf8");
-    expect(adminSrc).toContain("setCacheScope(c, DOWNLOADS_CACHE_SCOPE)");
+    expect(adminSrc).toContain("embed:download:");
+    expect(adminSrc).toContain('setCacheScope(c, "full")');
   });
 });
 
@@ -594,6 +615,8 @@ describe("SSR plugin & island helpers", () => {
       string,
       { fn: (ctx: Record<string, unknown>) => unknown; options?: { order?: number } }
     >();
+    const proseEmbeds = new Map<string, SsrProseEmbedProvider>();
+    let navProvider: ((site: Record<string, unknown>) => unknown) | null = null;
     let batchContributor:
       | ((args: { db: RinD1Database; params: Record<string, unknown> }) => {
           statements: RinD1PreparedStatement[];
@@ -605,7 +628,14 @@ describe("SSR plugin & island helpers", () => {
       {
         require() {
           return {
-            addNavItem: () => () => {},
+            addNavItem: (fn: (site: Record<string, unknown>) => unknown) => {
+              navProvider = fn;
+              return () => {};
+            },
+            addProseEmbed: (type: string, provider: SsrProseEmbedProvider) => {
+              proseEmbeds.set(type, provider);
+              return () => {};
+            },
             extendPageBatch: (_target: string, fn: typeof batchContributor) => {
               batchContributor = fn;
               return () => {};
@@ -630,6 +660,20 @@ describe("SSR plugin & island helpers", () => {
     );
 
     expect(slots.get("entry:after-prose")?.options?.order).toBe(-20);
+    expect(proseEmbeds.has("download")).toBe(true);
+    expect(navProvider!({ locale: "zh-CN" })).toBeNull();
+    expect(
+      navProvider!({
+        locale: "zh-CN",
+        publicSettings: { "downloads.settings": { showPublicPage: false } },
+      }),
+    ).toBeNull();
+    expect(
+      navProvider!({
+        locale: "zh-CN",
+        publicSettings: { "downloads.settings": { showPublicPage: true } },
+      }),
+    ).toMatchObject({ id: "downloads", path: "/downloads" });
 
     expect(batchContributor).not.toBeNull();
     const contrib = batchContributor!({
@@ -690,6 +734,89 @@ describe("SSR plugin & island helpers", () => {
 
     const dirPage = pages.get("downloads")!;
     expect(dirPage.pluginId).toBe("downloads");
+
+    // Default-off: /downloads returns null and mirrorPaths returns []
+    expect(
+      await dirPage.load(
+        {
+          db,
+          url: new URL("https://example.com/downloads"),
+          preloadedSite: { locale: "zh-CN" },
+        } as never,
+        { page: "1" },
+      ),
+    ).toBeNull();
+    expect(
+      await buildDownloadsMirrorPaths({
+        db,
+        locales: ["zh-CN", "en"],
+        defaultLocale: "zh-CN",
+      }),
+    ).toEqual([]);
+
+    // Prose embed loadBatch + render + entry:after-prose deduplication
+    const embedProvider = proseEmbeds.get("download")!;
+    const hiddenDl = await createDownload(db, {
+      slug: "hidden-embed",
+      title: "Hidden Embed",
+      status: "hidden",
+      mirrors: [{ label: "Direct", url: "https://example.com/hidden.zip" }],
+    });
+    const loadedEmbeds = (await embedProvider.loadBatch!({
+      db,
+      keys: [targeted.slug, hiddenDl.slug, "nonexistent"],
+      locale: "zh-CN",
+    })) as Map<string, { id: number; slug: string }>;
+    expect(loadedEmbeds.has(targeted.slug)).toBe(true);
+    expect(loadedEmbeds.has(hiddenDl.slug)).toBe(false);
+    expect(loadedEmbeds.has("nonexistent")).toBe(false);
+    expect(
+      embedProvider.render({
+        key: "missing",
+        data: undefined,
+        site: { locale: "zh-CN" },
+        model: {},
+        renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+      }),
+    ).toBeNull();
+    const embedHtml = renderNode(
+      embedProvider.render({
+        key: targeted.slug,
+        data: loadedEmbeds.get(targeted.slug),
+        site: { locale: "zh-CN" },
+        model: {},
+        renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+      }) as never,
+    );
+    expect(embedHtml).toContain("rin-embed-download");
+    expect(embedHtml).toContain("Starter Archive");
+    expect(embedHtml).not.toContain("rin-download-related");
+    expect(embedHtml).toContain('data-island="downloads:downloads"');
+
+    // Dedup in entry:after-prose when slug is already embedded inline
+    const dedupedSlot = slots.get("entry:after-prose")!.fn({
+      mode: "entry",
+      site: { locale: "zh-CN" },
+      model: {
+        extras: {
+          [DOWNLOADS_EXTRAS_KEY]: [targeted],
+          [PROSE_EMBEDS_EXTRAS_KEY]: {
+            refs: [{ type: "download", key: targeted.slug }],
+            dataByType: {},
+            keysByType: { download: [targeted.slug] },
+          },
+        },
+      },
+      renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+    });
+    expect(dedupedSlot).toBeNull();
+
+    // Enable showPublicPage in site_settings and verify /downloads + mirrorPaths
+    raw.exec(`
+      CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES ('downloads.settings', '{"showPublicPage":true}', 1, '2026-12-21T00:00:00.000Z');
+    `);
+
     const loaded = await dirPage.load(
       {
         db,
@@ -838,5 +965,220 @@ describe("downloads security regressions", () => {
     const { isValidHttpUrl } = await import("../lib/types.ts");
     expect(isValidHttpUrl("https://user:pass@example.com/file.zip")).toBe(false);
     expect(isValidHttpUrl("https://example.com/file.zip")).toBe(true);
+  });
+
+  test("admin settings routes do not collide with /:id and mutations emit targeted cache scopes", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
+    `);
+
+    const wrapper = new Router<ServerEnv>();
+    wrapper.use("*", async (c, next) => {
+      c.set("user", { id: 1, role: "admin" } as never);
+      c.set("rawDb", db as never);
+      await next();
+    });
+    wrapper.route(
+      "/",
+      createDownloadsAdminRoutes(() => db),
+    );
+    wrapper.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 400);
+      }
+      throw err;
+    });
+
+    const getDef = await wrapper.fetch(
+      new Request("https://example.com/settings"),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(getDef.status).toBe(200);
+    expect(await getDef.json()).toEqual({ settings: { showPublicPage: false } });
+
+    const putBad = await wrapper.fetch(
+      new Request("https://example.com/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ showPublicPage: "yes" }),
+      }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(putBad.status).toBe(400);
+
+    const putOk = await wrapper.fetch(
+      new Request("https://example.com/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ showPublicPage: true }),
+      }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(putOk.status).toBe(200);
+    expect(putOk.headers.get("X-Rin-Cache-Scope")).toBe("full");
+    expect(await putOk.json()).toEqual({ settings: { showPublicPage: true } });
+
+    const postRes = await wrapper.fetch(
+      new Request("https://example.com/", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          slug: "scoped-dl",
+          title: "Scoped DL",
+          mirrors: [{ label: "Direct", url: "https://example.com/a.zip" }],
+        }),
+      }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(postRes.status).toBe(201);
+    expect(postRes.headers.get("X-Rin-Cache-Scope")).toBe(
+      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl`,
+    );
+    const createdId = ((await postRes.json()) as { item: { id: number } }).item.id;
+
+    const putSameSlug = await wrapper.fetch(
+      new Request(`https://example.com/${createdId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ version: "v1.1" }),
+      }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(putSameSlug.status).toBe(200);
+    expect(putSameSlug.headers.get("X-Rin-Cache-Scope")).toBe(
+      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl`,
+    );
+
+    const putNewSlug = await wrapper.fetch(
+      new Request(`https://example.com/${createdId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: "scoped-dl-v2" }),
+      }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(putNewSlug.status).toBe(200);
+    expect(putNewSlug.headers.get("X-Rin-Cache-Scope")).toBe(
+      `${DOWNLOADS_CACHE_SCOPE}|embed:download`,
+    );
+
+    const toggleRes = await wrapper.fetch(
+      new Request(`https://example.com/${createdId}/toggle-status`, { method: "POST" }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(toggleRes.status).toBe(200);
+    expect(toggleRes.headers.get("X-Rin-Cache-Scope")).toBe(
+      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl-v2`,
+    );
+
+    const delRes = await wrapper.fetch(
+      new Request(`https://example.com/${createdId}`, { method: "DELETE" }),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(delRes.status).toBe(200);
+    expect(delRes.headers.get("X-Rin-Cache-Scope")).toBe(
+      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl-v2`,
+    );
+  });
+
+  test("related entries resolve from entry_embeds and legacy entry_slug with dedup and localization", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES ('downloads.settings', '{"showPublicPage":true}', 1, '2026-12-21T00:00:00.000Z');
+      CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, type TEXT NOT NULL, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE entry_translations (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL, locale TEXT NOT NULL, title TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE entry_embeds (entry_id INTEGER NOT NULL, embed_type TEXT NOT NULL, embed_key TEXT NOT NULL, PRIMARY KEY (entry_id, embed_type, embed_key));
+      INSERT INTO entries VALUES
+        (1, 'guide-post', 'post', 'published', '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (2, 'about-page', 'page', 'published', '2026-06-16T00:00:00.000Z', '2026-06-16T00:00:00.000Z'),
+        (3, 'draft-post', 'post', 'draft', '2026-06-17T00:00:00.000Z', '2026-06-17T00:00:00.000Z'),
+        (4, 'future-post', 'post', 'published', '2099-01-01T00:00:00.000Z', '2026-06-17T00:00:00.000Z');
+      INSERT INTO entry_translations VALUES
+        (1, 1, 'zh-CN', '使用指南', 0),
+        (2, 1, 'en', 'User Guide', 1),
+        (3, 2, 'zh-CN', '关于页', 0),
+        (4, 3, 'zh-CN', '草稿文章', 0),
+        (5, 4, 'zh-CN', '未来文章', 0);
+      INSERT INTO entry_embeds VALUES
+        (1, 'download', 'kit'),
+        (2, 'download', 'kit'),
+        (3, 'download', 'kit'),
+        (4, 'download', 'kit');
+    `);
+
+    await createDownload(db, {
+      slug: "kit",
+      entrySlug: "guide-post",
+      title: "Starter Kit",
+      mirrors: [{ label: "Direct", url: "https://example.com/kit.zip" }],
+    });
+
+    const pages = new Map<string, MirrorableSsrPageDefinition<unknown>>();
+    downloadsSsrPlugin.apply(
+      {
+        require() {
+          return {
+            addNavItem: () => () => {},
+            addProseEmbed: () => () => {},
+            extendPageBatch: () => () => {},
+            addSlot: () => () => {},
+            addPage: (def: SsrPageDefinition<unknown>) => {
+              pages.set(def.id, def as MirrorableSsrPageDefinition<unknown>);
+              return () => {};
+            },
+          };
+        },
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+
+    const dirPage = pages.get("downloads")!;
+    const loaded = await dirPage.load(
+      {
+        db,
+        url: new URL("https://example.com/en/downloads"),
+        locale: "en",
+        preloadedSite: {
+          locale: "en",
+          defaultLocale: "zh-CN",
+          publicSettings: {
+            "downloads.settings": { showPublicPage: true },
+            "entries.config": JSON.stringify({ postPermalinkFormat: "/blog/:year/:slug" }),
+          },
+        },
+      } as never,
+      { page: "1" },
+    );
+    const html = renderNode(
+      dirPage.render({
+        data: loaded!.data,
+        theme: {},
+        site: { locale: "en", defaultLocale: "zh-CN" },
+        render: () => null,
+        slots: {},
+        renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+      } as never) as never,
+    );
+    expect(html).toContain("rin-download-related");
+    expect(html).toContain('href="/en/blog/2026/guide-post"');
+    expect(html).toContain("User Guide");
+    expect(html).toContain('href="/en/about-page"');
+    expect(html).toContain("关于页");
+    expect(html).not.toContain("草稿文章");
+    expect(html).not.toContain("未来文章");
+    expect(html.match(/guide-post/g)?.length).toBe(1);
   });
 });

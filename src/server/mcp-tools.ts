@@ -14,6 +14,7 @@ import { ensureDownloadsTables } from "../migrations.ts";
 import {
   createDownload,
   deleteDownload,
+  getDownloadById,
   getDownloadBySlug,
   listDownloads,
   updateDownload,
@@ -172,6 +173,10 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
           : undefined;
 
       if (targetId !== undefined) {
+        const existingBefore = await getDownloadById(db, targetId);
+        if (!existingBefore) {
+          return { data: { error: "Download resource not found" }, isError: true };
+        }
         const updated = await updateDownload(db, targetId, {
           slug: slugArg || undefined,
           title: typeof args.title === "string" ? args.title.trim() || undefined : undefined,
@@ -186,10 +191,14 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
           sortOrder,
         });
         if (!updated) return { data: { error: "Download resource not found" }, isError: true };
+        const cacheScope =
+          updated.slug === existingBefore.slug
+            ? `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`
+            : `${DOWNLOADS_CACHE_SCOPE}|embed:download`;
         return {
           data: { item: updated, action: "updated" },
           mutated: true,
-          cacheScope: DOWNLOADS_CACHE_SCOPE,
+          cacheScope,
         };
       }
 
@@ -215,7 +224,7 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
       return {
         data: { item: created, action: "created" },
         mutated: true,
-        cacheScope: DOWNLOADS_CACHE_SCOPE,
+        cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${created.slug}`,
       };
     },
   },
@@ -239,9 +248,13 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
       if (!Number.isInteger(id) || id <= 0) {
         return { data: { error: "Invalid resource ID" }, isError: true };
       }
-      const deleted = await deleteDownload(db, id);
-      if (!deleted) return { data: { error: "Download resource not found" }, isError: true };
-      return { data: { ok: true, id }, mutated: true, cacheScope: DOWNLOADS_CACHE_SCOPE };
+      const deletedSlug = await deleteDownload(db, id);
+      if (!deletedSlug) return { data: { error: "Download resource not found" }, isError: true };
+      return {
+        data: { ok: true, id },
+        mutated: true,
+        cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${deletedSlug}`,
+      };
     },
   },
 ];

@@ -3,7 +3,7 @@ import type { SsrNode } from "@openrin/jsx";
 import { Column, Container, Surface, Text } from "@openrin/ui/ssr";
 import { getDownloadsCopy } from "../i18n/public.ts";
 import { buildDownloadsHref } from "../lib/paths.ts";
-import type { DownloadResourceDTO } from "../lib/types.ts";
+import type { DownloadResourceDTO, RelatedEntryLink } from "../lib/types.ts";
 import { renderDownloadCard } from "./download-card.tsx";
 
 export interface DownloadsPageData {
@@ -11,6 +11,7 @@ export interface DownloadsPageData {
   total: number;
   page: number;
   pageSize: number;
+  relatedBySlug?: Record<string, RelatedEntryLink[]>;
 }
 
 function formatTemplate(tpl: string, vars: Record<string, string | number>): string {
@@ -48,7 +49,9 @@ export function renderDownloadsDirectory(
           </Surface>
         ) : (
           <Column gap={4} class="rin-downloads-list">
-            {data.items.map((item) => renderDownloadCard(item, locale))}
+            {data.items.map((item) =>
+              renderDownloadCard(item, locale, data.relatedBySlug?.[item.slug]),
+            )}
           </Column>
         )}
 

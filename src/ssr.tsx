@@ -1,7 +1,12 @@
 /** @jsxImportSource @openrin/jsx */
 import type { RinD1Database } from "@openrin/contracts";
 import type { SsrNode } from "@openrin/jsx";
-import { defineSsrPlugin, type SsrPageDefinition } from "@openrin/plugin-kernel/ssr";
+import {
+  defineSsrPlugin,
+  PROSE_EMBEDS_EXTRAS_KEY,
+  type SsrLoadedProseEmbeds,
+  type SsrPageDefinition,
+} from "@openrin/plugin-kernel/ssr";
 import type { RinTheme, ThemeSiteViewModel } from "@openrin/theme-sdk";
 import { Column } from "@openrin/ui/ssr";
 import {
@@ -18,16 +23,38 @@ import {
   PUBLIC_PAGE_SIZE,
 } from "./lib/types.ts";
 import { ensureDownloadsTables } from "./migrations.ts";
+import { findRelatedEntriesForDownloads } from "./server/related-entries.ts";
 import {
   countPublicDownloads,
   type DownloadRow,
+  getActiveDownloadsBySlugs,
   listDownloads,
   toDownloadDto,
 } from "./server/repository.ts";
+import { readDownloadsSettings, readDownloadsSettingsFromSiteHint } from "./server/settings.ts";
 import { renderDownloadCard } from "./ssr/download-card.tsx";
 import { type DownloadsPageData, renderDownloadsDirectory } from "./ssr/downloads-view.tsx";
 
 registerDownloadsPublicI18n();
+
+function readPermalinkFormatFromSite(
+  siteLike: Record<string, unknown> | undefined,
+): string | undefined {
+  const pub = siteLike?.publicSettings;
+  if (!pub || typeof pub !== "object") return undefined;
+  const raw = (pub as Record<string, unknown>)["entries.config"];
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!obj || typeof obj !== "object") return undefined;
+  const fmt = (obj as Record<string, unknown>).postPermalinkFormat;
+  return typeof fmt === "string" && fmt.trim() ? fmt.trim() : undefined;
+}
 
 export interface MirrorPathsContext {
   readonly db: RinD1Database;
@@ -41,6 +68,8 @@ export type MirrorableSsrPageDefinition<TData> = SsrPageDefinition<TData> & {
 };
 
 export async function buildDownloadsMirrorPaths(ctx: MirrorPathsContext): Promise<string[]> {
+  const settings = await readDownloadsSettings(ctx.db);
+  if (!settings.showPublicPage) return [];
   await ensureDownloadsTables(ctx.db);
   const total = await countPublicDownloads(ctx.db);
   const totalPages = Math.min(
@@ -66,6 +95,10 @@ export const downloadsSsrPlugin = defineSsrPlugin({
     ctx.onDispose(
       ssr.addNavItem(
         (site) => {
+          const settings = readDownloadsSettingsFromSiteHint(
+            site as unknown as Record<string, unknown>,
+          );
+          if (settings?.showPublicPage !== true) return null;
           const s = site as unknown as ThemeSiteViewModel;
           const locale = typeof s.locale === "string" ? s.locale : "zh-CN";
           return {
@@ -78,6 +111,36 @@ export const downloadsSsrPlugin = defineSsrPlugin({
         },
         { order: 37 },
       ),
+    );
+
+    ctx.onDispose(
+      ssr.addProseEmbed("download", {
+        async loadBatch({ db, keys }) {
+          if (keys.length === 0) return new Map<string, DownloadResourceDTO>();
+          await ensureDownloadsTables(db);
+          return getActiveDownloadsBySlugs(db, keys);
+        },
+        render({ data, site, renderIsland }) {
+          if (!data) return null;
+          const resource = data as DownloadResourceDTO;
+          const locale =
+            typeof (site as unknown as ThemeSiteViewModel).locale === "string"
+              ? (site as unknown as ThemeSiteViewModel).locale
+              : "zh-CN";
+          return (
+            <div class="rin-entry-downloads rin-embed-download" data-rin-downloads-group="">
+              {renderDownloadCard(resource, locale)}
+              {
+                renderIsland({
+                  name: "downloads:downloads",
+                  hydrate: "idle",
+                  props: { ids: [resource.id], locale },
+                }) as SsrNode
+              }
+            </div>
+          );
+        },
+      }),
     );
 
     ctx.onDispose(
@@ -121,9 +184,14 @@ export const downloadsSsrPlugin = defineSsrPlugin({
             model.extras && typeof model.extras === "object"
               ? (model.extras as Record<string, unknown>)
               : undefined;
-          const resources = Array.isArray(extras?.[DOWNLOADS_EXTRAS_KEY])
+          const rawResources = Array.isArray(extras?.[DOWNLOADS_EXTRAS_KEY])
             ? (extras[DOWNLOADS_EXTRAS_KEY] as DownloadResourceDTO[])
             : [];
+          const embeddedSlugs = new Set(
+            (extras?.[PROSE_EMBEDS_EXTRAS_KEY] as SsrLoadedProseEmbeds | undefined)?.keysByType
+              ?.download ?? [],
+          );
+          const resources = rawResources.filter((r) => !embeddedSlugs.has(r.slug));
           if (resources.length === 0) return null;
 
           const siteView = site as unknown as ThemeSiteViewModel;
@@ -152,7 +220,12 @@ export const downloadsSsrPlugin = defineSsrPlugin({
       pluginId: DOWNLOADS_PLUGIN_ID,
       mirrorPaths: buildDownloadsMirrorPaths,
       match: matchDownloadsPath,
-      async load({ db, url, preloadedSite }, params) {
+      async load({ db, url, preloadedSite, locale: ctxLocale }, params) {
+        const siteRec = preloadedSite as Record<string, unknown> | undefined;
+        const settings =
+          readDownloadsSettingsFromSiteHint(siteRec) ?? (await readDownloadsSettings(db));
+        if (!settings.showPublicPage) return null;
+
         await ensureDownloadsTables(db);
         const page = resolveRequestedPage(url, params);
         const result = await listDownloads(db, {
@@ -160,8 +233,22 @@ export const downloadsSsrPlugin = defineSsrPlugin({
           pageSize: PUBLIC_PAGE_SIZE,
           publicOnly: true,
         });
+        const locale =
+          typeof ctxLocale === "string"
+            ? ctxLocale
+            : typeof siteRec?.locale === "string"
+              ? siteRec.locale
+              : "zh-CN";
+        const defaultLocale =
+          typeof siteRec?.defaultLocale === "string" ? siteRec.defaultLocale : locale;
+        const permalinkFormat = readPermalinkFormatFromSite(siteRec);
+        const relatedBySlug = await findRelatedEntriesForDownloads(db, result.items, {
+          locale,
+          defaultLocale,
+          permalinkFormat,
+        });
         return {
-          data: result,
+          data: { ...result, relatedBySlug },
           site: preloadedSite,
         };
       },

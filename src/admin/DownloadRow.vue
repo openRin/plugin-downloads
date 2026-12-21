@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAdminI18n } from "@openrin/admin-runtime";
-import { RinBadge, RinButton, RinColumn, RinRow } from "@openrin/ui";
-import { Eye, EyeOff, Pencil, Trash2 } from "lucide-vue-next";
+import { RinBadge, RinButton, RinColumn, RinRow, toast } from "@openrin/ui";
+import { Copy, Eye, EyeOff, Pencil, Trash2 } from "lucide-vue-next";
 import { computed } from "vue";
 import type { DownloadResourceDTO } from "../lib/types.ts";
 
@@ -25,6 +25,17 @@ const statusTone = computed<"success" | "muted">(() =>
 const statusLabel = computed(() =>
   props.item.status === "active" ? t("downloads.statusActive") : t("downloads.statusHidden"),
 );
+
+const shortcode = computed(() => `[[download:${props.item.slug}]]`);
+
+async function copyShortcode(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(shortcode.value);
+    toast.success(t("downloads.shortcodeCopied"));
+  } catch {
+    toast.error(t("downloads.copyFailed"));
+  }
+}
 </script>
 
 <template>
@@ -45,13 +56,20 @@ const statusLabel = computed(() =>
             <span>{{ props.item.fileSize }}</span>
           </template>
           <span aria-hidden="true">·</span>
-          <span>
-            {{
-              props.item.entrySlug
-                ? t("downloads.targetEntry", { slug: props.item.entrySlug })
-                : t("downloads.standalone")
-            }}
-          </span>
+          <button
+            type="button"
+            class="dl-shortcode-btn"
+            :title="t('downloads.copyShortcode')"
+            :aria-label="t('downloads.copyShortcode')"
+            @click="copyShortcode"
+          >
+            <code class="dl-shortcode-code">{{ shortcode }}</code>
+            <Copy :size="12" />
+          </button>
+          <template v-if="props.item.entrySlug">
+            <span aria-hidden="true">·</span>
+            <span>{{ t("downloads.targetEntry", { slug: props.item.entrySlug }) }}</span>
+          </template>
           <span aria-hidden="true">·</span>
           <span>{{ t("downloads.sortOrderShort", { order: props.item.sortOrder }) }}</span>
         </div>
@@ -134,6 +152,34 @@ const statusLabel = computed(() =>
   font-size: 0.75rem;
   color: var(--rin-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.dl-shortcode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.0625rem 0.35rem;
+  border: 1px solid var(--rin-border);
+  border-radius: 5px;
+  background: var(--rin-surface);
+  color: var(--rin-text-muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+
+  &:hover {
+    border-color: var(--rin-accent);
+    color: var(--rin-accent);
+  }
+}
+
+.dl-shortcode-code {
+  font-family: var(--rin-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dl-row-actions {

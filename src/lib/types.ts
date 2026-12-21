@@ -4,6 +4,22 @@ import { DOWNLOAD_PROVIDERS, type DownloadProvider, isDownloadProvider } from ".
 export const DOWNLOADS_PLUGIN_ID = "downloads";
 export const DOWNLOADS_CACHE_SCOPE = "plugin:downloads";
 export const DOWNLOADS_EXTRAS_KEY = "downloads";
+export const DOWNLOADS_SETTINGS_KEY = "downloads.settings";
+
+export interface DownloadsSettings {
+  showPublicPage: boolean;
+}
+
+export const DEFAULT_DOWNLOADS_SETTINGS: DownloadsSettings = {
+  showPublicPage: false,
+};
+
+export interface RelatedEntryLink {
+  entryId: number;
+  slug: string;
+  title: string;
+  href: string;
+}
 
 export const MAX_MIRRORS = 12;
 export const MAX_TITLE_LENGTH = 160;
@@ -113,6 +129,28 @@ export function parseMirrorsJson(raw: string | null | undefined): DownloadMirror
 
 const optionalNullableText = (max: number) =>
   v.optional(v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(max))));
+
+export const DownloadsSettingsSchema = v.object({
+  showPublicPage: v.boolean(),
+});
+
+export function parseDownloadsSettings(raw: unknown): DownloadsSettings {
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw) as unknown;
+    } catch {
+      return { ...DEFAULT_DOWNLOADS_SETTINGS };
+    }
+  }
+  if (!obj || typeof obj !== "object") {
+    return { ...DEFAULT_DOWNLOADS_SETTINGS };
+  }
+  const candidate = obj as Record<string, unknown>;
+  return {
+    showPublicPage: candidate.showPublicPage === true,
+  };
+}
 
 export const DownloadStatusSchema = v.picklist(["active", "hidden"]);
 
