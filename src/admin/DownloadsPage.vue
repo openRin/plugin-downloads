@@ -64,7 +64,9 @@ useTopbarPublicLink(() =>
         <form class="dl-search-form" @submit.prevent="handleSearch">
           <RinInput
             v-model="query"
+            type="search"
             :placeholder="t('downloads.searchPlaceholder')"
+            :aria-label="t('downloads.searchPlaceholder')"
             @update:model-value="handleSearch"
           />
         </form>
