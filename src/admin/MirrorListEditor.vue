@@ -135,7 +135,9 @@ function getPreviewMeta(mirror: DownloadMirror) {
         <div class="dl-mirror-url">
           <RinInput
             :model-value="mirror.url"
+            type="url"
             :placeholder="t('downloads.mirrorUrlPlaceholder')"
+            :aria-label="t('downloads.mirrorUrlPlaceholder')"
             @update:model-value="updateUrl(idx, $event)"
           />
         </div>
@@ -190,6 +192,7 @@ function getPreviewMeta(mirror: DownloadMirror) {
           <RinInput
             :model-value="mirror.label"
             :placeholder="t('downloads.mirrorLabelPlaceholder')"
+            :aria-label="t('downloads.mirrorLabelPlaceholder')"
             @update:model-value="updateTextField(idx, 'label', $event)"
           />
         </div>
@@ -197,6 +200,7 @@ function getPreviewMeta(mirror: DownloadMirror) {
           <RinInput
             :model-value="mirror.extractCode ?? ''"
             :placeholder="t('downloads.mirrorCodePlaceholder')"
+            :aria-label="t('downloads.mirrorCodePlaceholder')"
             @update:model-value="updateTextField(idx, 'extractCode', $event)"
           />
         </div>

@@ -84,7 +84,9 @@ onBeforeUnmount(() => {
         <form class="dl-picker-search" @submit.prevent="fetchActive">
           <RinInput
             v-model="query"
+            type="search"
             :placeholder="t('downloads.searchPlaceholder')"
+            :aria-label="t('downloads.searchPlaceholder')"
             @update:model-value="scheduleSearch"
           />
         </form>
