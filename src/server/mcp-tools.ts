@@ -2,8 +2,8 @@ import type { McpToolDefinition } from "@openrin/plugin-kernel/server";
 import { DOWNLOAD_PROVIDERS, isDownloadProvider } from "../lib/providers.ts";
 import {
   ADMIN_PAGE_SIZE,
-  type DownloadMirror,
   DOWNLOADS_CACHE_SCOPE,
+  type DownloadMirror,
   type DownloadStatus,
   isValidHttpUrl,
   MAX_EXTRACT_CODE_LENGTH,

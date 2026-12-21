@@ -70,7 +70,9 @@ export function isValidHttpUrl(raw: string): boolean {
   if (!HTTP_URL_RE.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
-    return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname.length > 0;
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname.length > 0
+    );
   } catch {
     return false;
   }
@@ -88,8 +90,7 @@ export function parseMirrorsJson(raw: string | null | undefined): DownloadMirror
       const label = typeof candidate.label === "string" ? candidate.label.trim() : "";
       const url = typeof candidate.url === "string" ? candidate.url.trim() : "";
       if (!label || !isValidHttpUrl(url)) continue;
-      const rawCode =
-        typeof candidate.extractCode === "string" ? candidate.extractCode.trim() : "";
+      const rawCode = typeof candidate.extractCode === "string" ? candidate.extractCode.trim() : "";
       const extractCode = rawCode ? rawCode.slice(0, MAX_EXTRACT_CODE_LENGTH) : undefined;
       const provider = isDownloadProvider(candidate.provider) ? candidate.provider : undefined;
       const entry: DownloadMirror = {
@@ -148,7 +149,9 @@ export const UpdateDownloadSchema = v.object({
   license: optionalNullableText(MAX_LICENSE_LENGTH),
   extractCode: optionalNullableText(MAX_EXTRACT_CODE_LENGTH),
   note: optionalNullableText(MAX_NOTE_LENGTH),
-  mirrors: v.optional(v.pipe(v.array(DownloadMirrorSchema), v.minLength(1), v.maxLength(MAX_MIRRORS))),
+  mirrors: v.optional(
+    v.pipe(v.array(DownloadMirrorSchema), v.minLength(1), v.maxLength(MAX_MIRRORS)),
+  ),
   status: v.optional(DownloadStatusSchema),
   sortOrder: v.optional(v.pipe(v.number(), v.integer(), v.minValue(-10000), v.maxValue(100000))),
 });

@@ -4,9 +4,9 @@ import { RinButton, RinColumn, RinInput, RinRow, RinSelect } from "@openrin/ui";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-vue-next";
 import { computed } from "vue";
 import {
-  detectDownloadProvider,
   DOWNLOAD_PROVIDERS,
   type DownloadProvider,
+  detectDownloadProvider,
   getProviderDefaultLabel,
   getProviderMeta,
   isDownloadProvider,
@@ -65,9 +65,10 @@ function updateUrl(idx: number, value: string): void {
   if (!target) return;
   const updated: DownloadMirror = { ...target, url: value };
   if (!target.label.trim()) {
-    const detected = target.provider && isDownloadProvider(target.provider)
-      ? target.provider
-      : detectDownloadProvider(value);
+    const detected =
+      target.provider && isDownloadProvider(target.provider)
+        ? target.provider
+        : detectDownloadProvider(value);
     if (detected !== "direct" && detected !== "other") {
       updated.label = getProviderDefaultLabel(detected, locale.value);
     }

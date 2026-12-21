@@ -39,9 +39,7 @@ export function renderDownloadCard(resource: DownloadResourceDTO, locale: string
             <h3 id={`rin-download-title-${resource.id}`} class="rin-download-title">
               {resource.title}
             </h3>
-            {resource.version ? (
-              <span class="rin-download-version">{resource.version}</span>
-            ) : null}
+            {resource.version ? <span class="rin-download-version">{resource.version}</span> : null}
           </Row>
 
           <span class="rin-download-counter">

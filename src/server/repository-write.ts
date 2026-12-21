@@ -12,12 +12,7 @@ import {
   MAX_MIRRORS,
   normalizeSlug,
 } from "../lib/types.ts";
-import {
-  type DownloadRow,
-  getDownloadById,
-  SELECT_COLUMNS,
-  toDownloadDto,
-} from "./repository.ts";
+import { type DownloadRow, getDownloadById, SELECT_COLUMNS, toDownloadDto } from "./repository.ts";
 
 export interface SaveDownloadData {
   slug?: string;

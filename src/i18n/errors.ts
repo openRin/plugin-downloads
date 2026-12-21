@@ -33,7 +33,8 @@ const ERRORS_JA = {
   "downloads.invalidId": "無効なダウンロードリソース ID です",
   "downloads.notFound": "ダウンロードリソースが見つかりません",
   "downloads.duplicateSlug": "同じスラッグのダウンロードリソースが既に存在します",
-  "downloads.invalidMirrorUrl": "すべてのミラー URL は有効な http:// または https:// URL である必要があります",
+  "downloads.invalidMirrorUrl":
+    "すべてのミラー URL は有効な http:// または https:// URL である必要があります",
 } as const;
 
 type _AssertZhCn = AssertExactFlatKeys<typeof ERRORS_EN, typeof ERRORS_ZH_CN>;

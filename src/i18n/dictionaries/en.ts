@@ -58,7 +58,7 @@ export const downloadsAdmin = {
     edit: "Edit",
     delete: "Delete",
     deleteTitle: "Delete download resource?",
-    deleteConfirm: "This will permanently delete \"{title}\" and its download counter.",
+    deleteConfirm: 'This will permanently delete "{title}" and its download counter.',
     deleted: "Resource deleted",
     minMirrorsHint: "At least one valid http(s) mirror link is required.",
   },

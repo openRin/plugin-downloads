@@ -39,7 +39,12 @@ const PROVIDER_META: Readonly<Record<DownloadProvider, DownloadProviderMeta>> = 
   direct: {
     id: "direct",
     brandColor: "#475569",
-    defaultLabels: { "zh-CN": "本地下载", "zh-TW": "本地下載", en: "Direct", ja: "直接ダウンロード" },
+    defaultLabels: {
+      "zh-CN": "本地下载",
+      "zh-TW": "本地下載",
+      en: "Direct",
+      ja: "直接ダウンロード",
+    },
   },
   baidu: {
     id: "baidu",
@@ -49,7 +54,12 @@ const PROVIDER_META: Readonly<Record<DownloadProvider, DownloadProviderMeta>> = 
   aliyun: {
     id: "aliyun",
     brandColor: "#6366f1",
-    defaultLabels: { "zh-CN": "阿里云盘", "zh-TW": "阿里雲盤", en: "Aliyun Drive", ja: "Aliyun Drive" },
+    defaultLabels: {
+      "zh-CN": "阿里云盘",
+      "zh-TW": "阿里雲盤",
+      en: "Aliyun Drive",
+      ja: "Aliyun Drive",
+    },
   },
   pan123: {
     id: "pan123",
@@ -104,7 +114,12 @@ const PROVIDER_META: Readonly<Record<DownloadProvider, DownloadProviderMeta>> = 
   gdrive: {
     id: "gdrive",
     brandColor: "#1a73e8",
-    defaultLabels: { "zh-CN": "Google Drive", "zh-TW": "Google Drive", en: "Google Drive", ja: "Google Drive" },
+    defaultLabels: {
+      "zh-CN": "Google Drive",
+      "zh-TW": "Google Drive",
+      en: "Google Drive",
+      ja: "Google Drive",
+    },
   },
   onedrive: {
     id: "onedrive",
@@ -131,8 +146,14 @@ const HOST_RULES: ReadonlyArray<{
   readonly provider: DownloadProvider;
   readonly match: (host: string) => boolean;
 }> = [
-  { provider: "baidu", match: (h) => matchesHost(h, "pan.baidu.com") || matchesHost(h, "yun.baidu.com") },
-  { provider: "aliyun", match: (h) => matchesHost(h, "alipan.com") || matchesHost(h, "aliyundrive.com") },
+  {
+    provider: "baidu",
+    match: (h) => matchesHost(h, "pan.baidu.com") || matchesHost(h, "yun.baidu.com"),
+  },
+  {
+    provider: "aliyun",
+    match: (h) => matchesHost(h, "alipan.com") || matchesHost(h, "aliyundrive.com"),
+  },
   {
     provider: "pan123",
     match: (h) =>
@@ -147,7 +168,10 @@ const HOST_RULES: ReadonlyArray<{
     provider: "lanzou",
     match: (h) => /(?:^|\.)lanzou[a-z0-9-]*\.[a-z]{2,}$/.test(h) || matchesHost(h, "woozooo.com"),
   },
-  { provider: "ctfile", match: (h) => matchesHost(h, "ctfile.com") || matchesHost(h, "pipipan.com") },
+  {
+    provider: "ctfile",
+    match: (h) => matchesHost(h, "ctfile.com") || matchesHost(h, "pipipan.com"),
+  },
   {
     provider: "github",
     match: (h) => matchesHost(h, "github.com") || matchesHost(h, "githubusercontent.com"),
@@ -156,9 +180,15 @@ const HOST_RULES: ReadonlyArray<{
   { provider: "cloud189", match: (h) => matchesHost(h, "cloud.189.cn") },
   { provider: "yunpan360", match: (h) => matchesHost(h, "yunpan.360.cn") },
   { provider: "uc", match: (h) => matchesHost(h, "drive.uc.cn") },
-  { provider: "wenshushu", match: (h) => matchesHost(h, "wenshushu.cn") || matchesHost(h, "ws28.cn") },
+  {
+    provider: "wenshushu",
+    match: (h) => matchesHost(h, "wenshushu.cn") || matchesHost(h, "ws28.cn"),
+  },
   { provider: "gdrive", match: (h) => matchesHost(h, "drive.google.com") },
-  { provider: "onedrive", match: (h) => matchesHost(h, "1drv.ms") || matchesHost(h, "onedrive.live.com") },
+  {
+    provider: "onedrive",
+    match: (h) => matchesHost(h, "1drv.ms") || matchesHost(h, "onedrive.live.com"),
+  },
   { provider: "mega", match: (h) => matchesHost(h, "mega.nz") || matchesHost(h, "mega.co.nz") },
 ];
 
