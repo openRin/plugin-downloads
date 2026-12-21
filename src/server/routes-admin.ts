@@ -11,6 +11,8 @@ import {
   CreateDownloadSchema,
   DOWNLOADS_CACHE_SCOPE,
   type DownloadStatus,
+  type DownloadsSettings,
+  DownloadsSettingsSchema,
   isValidHttpUrl,
   type UpdateDownloadInput,
   UpdateDownloadSchema,
@@ -24,6 +26,7 @@ import {
   toggleDownloadStatus,
   updateDownload,
 } from "./repository.ts";
+import { readDownloadsSettings, writeDownloadsSettings } from "./settings.ts";
 
 function parseDownloadId(raw: string | undefined): number {
   const num = Number(raw);
@@ -68,6 +71,24 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     return c.json(result);
   });
 
+  app.get("/settings", async (c) => {
+    const db = c.get("rawDb") ?? getDb();
+    const settings = await readDownloadsSettings(db);
+    return c.json({ settings });
+  });
+
+  app.put(
+    "/settings",
+    validateJson(DownloadsSettingsSchema, "downloads.invalidPayload"),
+    async (c) => {
+      const db = c.get("rawDb") ?? getDb();
+      const input = c.req.valid<DownloadsSettings>("json");
+      const settings = await writeDownloadsSettings(db, input);
+      setCacheScope(c, "full");
+      return c.json({ settings });
+    },
+  );
+
   app.get("/:id", async (c) => {
     const db = c.get("rawDb") ?? getDb();
     await ensureDownloadsTables(db);
@@ -91,7 +112,7 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
       }
       throw err;
     }
-    setCacheScope(c, DOWNLOADS_CACHE_SCOPE);
+    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${created.slug}`);
     return c.json({ item: created }, 201);
   });
 
@@ -101,6 +122,8 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const id = parseDownloadId(c.req.param("id"));
     const input = c.req.valid<UpdateDownloadInput>("json");
     assertValidMirrors(input.mirrors);
+    const existing = await getDownloadById(db, id);
+    if (!existing) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
     let updated: Awaited<ReturnType<typeof updateDownload>>;
     try {
       updated = await updateDownload(db, id, input);
@@ -111,7 +134,11 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
       throw err;
     }
     if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    setCacheScope(c, DOWNLOADS_CACHE_SCOPE);
+    const scope =
+      updated.slug === existing.slug
+        ? `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`
+        : `${DOWNLOADS_CACHE_SCOPE}|embed:download`;
+    setCacheScope(c, scope);
     return c.json({ item: updated });
   });
 
@@ -121,7 +148,7 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const id = parseDownloadId(c.req.param("id"));
     const updated = await toggleDownloadStatus(db, id);
     if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    setCacheScope(c, DOWNLOADS_CACHE_SCOPE);
+    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`);
     return c.json({ item: updated });
   });
 
@@ -129,9 +156,9 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const db = c.get("rawDb") ?? getDb();
     await ensureDownloadsTables(db);
     const id = parseDownloadId(c.req.param("id"));
-    const deleted = await deleteDownload(db, id);
-    if (!deleted) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    setCacheScope(c, DOWNLOADS_CACHE_SCOPE);
+    const deletedSlug = await deleteDownload(db, id);
+    if (!deletedSlug) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${deletedSlug}`);
     return c.json({ ok: true });
   });
 

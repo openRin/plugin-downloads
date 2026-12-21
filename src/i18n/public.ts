@@ -20,6 +20,7 @@ const PUBLIC_EN = {
     prevPage: "Previous",
     nextPage: "Next",
     pageInfo: "Page {page} / {totalPages}",
+    relatedEntry: "Featured in",
   },
 } as const;
 
@@ -43,6 +44,7 @@ const PUBLIC_ZH_CN = {
     prevPage: "上一页",
     nextPage: "下一页",
     pageInfo: "第 {page} / {totalPages} 页",
+    relatedEntry: "相关文章",
   },
 } as const;
 
@@ -66,6 +68,7 @@ const PUBLIC_ZH_TW = {
     prevPage: "上一頁",
     nextPage: "下一頁",
     pageInfo: "第 {page} / {totalPages} 頁",
+    relatedEntry: "相關文章",
   },
 } as const;
 
@@ -89,6 +92,7 @@ const PUBLIC_JA = {
     prevPage: "前へ",
     nextPage: "次へ",
     pageInfo: "{page} / {totalPages} ページ",
+    relatedEntry: "関連記事",
   },
 } as const;
 

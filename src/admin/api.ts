@@ -3,6 +3,7 @@ import type {
   DownloadMirror,
   DownloadResourceDTO,
   DownloadStatus,
+  DownloadsSettings,
   PaginatedDownloadsResult,
 } from "../lib/types.ts";
 
@@ -54,5 +55,13 @@ export const downloadsApi = {
 
   remove(id: number): Promise<{ ok: boolean }> {
     return apiRequest<{ ok: boolean }>(`${BASE}/${id}`, { method: "DELETE" });
+  },
+
+  getSettings(): Promise<{ settings: DownloadsSettings }> {
+    return apiRequest<{ settings: DownloadsSettings }>(`${BASE}/settings`, { method: "GET" });
+  },
+
+  updateSettings(payload: DownloadsSettings): Promise<{ settings: DownloadsSettings }> {
+    return mutateJson<{ settings: DownloadsSettings }>("PUT", `${BASE}/settings`, payload);
   },
 };

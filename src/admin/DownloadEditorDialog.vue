@@ -36,7 +36,6 @@ const { t } = useAdminI18n();
 
 const title = ref("");
 const slug = ref("");
-const entrySlug = ref("");
 const version = ref("");
 const fileSize = ref("");
 const license = ref("");
@@ -92,7 +91,6 @@ watch(
     if (!isOpen) return;
     title.value = editing?.title ?? "";
     slug.value = editing?.slug ?? "";
-    entrySlug.value = editing?.entrySlug ?? "";
     version.value = editing?.version ?? "";
     fileSize.value = editing?.fileSize ?? "";
     license.value = editing?.license ?? "";
@@ -123,7 +121,6 @@ function handleSubmit(): void {
   emit("submit", {
     title: title.value.trim(),
     slug: slug.value.trim() || undefined,
-    entrySlug: entrySlug.value.trim() || null,
     version: version.value.trim() || null,
     fileSize: fileSize.value.trim() || null,
     license: license.value.trim() || null,
@@ -193,18 +190,11 @@ function handleSubmit(): void {
           :rows="2"
         />
 
-        <RinGrid :cols="2" :gap="2">
-          <RinInput
-            v-model="entrySlug"
-            :label="t('downloads.entrySlugLabel')"
-            :placeholder="t('downloads.entrySlugPlaceholder')"
-          />
-          <RinInput
-            v-model="slug"
-            :label="t('downloads.slugLabel')"
-            :placeholder="t('downloads.slugPlaceholder')"
-          />
-        </RinGrid>
+        <RinInput
+          v-model="slug"
+          :label="t('downloads.slugLabel')"
+          :placeholder="t('downloads.slugPlaceholder')"
+        />
 
         <RinGrid :cols="2" :gap="2">
           <RinSelect

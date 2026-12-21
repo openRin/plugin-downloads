@@ -3,11 +3,11 @@ import { Download } from "lucide-vue-next";
 import { loadDownloadsAdminLocale } from "./i18n/admin-async.ts";
 import { DOWNLOADS_PLUGIN_ID } from "./lib/types.ts";
 
-const NAV_LABELS: Readonly<Record<string, string>> = {
-  en: "Download Panels",
-  "zh-CN": "资源下载面板",
-  "zh-TW": "資源下載面板",
-  ja: "ダウンロードパネル",
+const EAGER_MESSAGES: Readonly<Record<string, { nav: string; insertIntoEntry: string }>> = {
+  en: { nav: "Download Panels", insertIntoEntry: "Insert download card" },
+  "zh-CN": { nav: "资源下载面板", insertIntoEntry: "插入下载卡片" },
+  "zh-TW": { nav: "資源下載面板", insertIntoEntry: "插入下載卡片" },
+  ja: { nav: "ダウンロードパネル", insertIntoEntry: "ダウンロードカードを挿入" },
 };
 
 export const downloadsAdminPlugin = defineAdminPlugin({
@@ -15,9 +15,16 @@ export const downloadsAdminPlugin = defineAdminPlugin({
   inject: ["admin"],
   apply(ctx) {
     const admin = ctx.require("admin");
-    for (const [locale, label] of Object.entries(NAV_LABELS)) {
-      ctx.onDispose(admin.addMessages(locale, { downloads: { nav: label } }));
+    for (const [locale, messages] of Object.entries(EAGER_MESSAGES)) {
+      ctx.onDispose(admin.addMessages(locale, { downloads: messages }));
     }
+    ctx.onDispose(
+      admin.addSlot("editor:toolbar", {
+        id: "downloads:insert",
+        component: () => import("./admin/DownloadToolbarButton.vue"),
+        order: 20,
+      }),
+    );
     ctx.onDispose(admin.addLocaleLoader(loadDownloadsAdminLocale));
     ctx.onDispose(
       admin.addRoute({
