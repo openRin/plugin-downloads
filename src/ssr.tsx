@@ -47,11 +47,7 @@ export async function buildDownloadsMirrorPaths(ctx: MirrorPathsContext): Promis
     MAX_MIRROR_PAGES,
     Math.max(1, Math.ceil(total / Math.max(1, PUBLIC_PAGE_SIZE))),
   );
-  return buildDownloadsMirrorPathsForLocales(
-    totalPages,
-    ctx.locales,
-    ctx.defaultLocale ?? "zh-CN",
-  );
+  return buildDownloadsMirrorPathsForLocales(totalPages, ctx.locales, ctx.defaultLocale ?? "zh-CN");
 }
 
 function resolveRequestedPage(url: URL, params: Record<string, string>): number {
@@ -137,11 +133,13 @@ export const downloadsSsrPlugin = defineSsrPlugin({
           return (
             <Column gap={4} class="rin-entry-downloads" data-rin-downloads-group="">
               {resources.map((resource) => renderDownloadCard(resource, locale))}
-              {renderIsland({
-                name: "downloads:downloads",
-                hydrate: "idle",
-                props: { ids, locale },
-              }) as SsrNode}
+              {
+                renderIsland({
+                  name: "downloads:downloads",
+                  hydrate: "idle",
+                  props: { ids, locale },
+                }) as SsrNode
+              }
             </Column>
           );
         },

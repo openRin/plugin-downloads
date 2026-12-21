@@ -5,27 +5,26 @@ import { join, resolve } from "node:path";
 import type { RinD1Database, RinD1PreparedStatement } from "@openrin/contracts";
 import { jsx, renderNode } from "@openrin/jsx";
 import type { SsrPageDefinition } from "@openrin/plugin-kernel/ssr";
+import { AppError } from "@openrin/server/errors";
+import manifest from "../../rin.plugin.json" with { type: "json" };
 import { bindDownloadCard, hydrateDownloadStats, sendDownloadHit } from "../island.ts";
 import { buildDownloadsHref, matchDownloadsPath } from "../lib/paths.ts";
+import { PROVIDER_ICON_DEFS, PROVIDER_LUCIDE_ICONS } from "../lib/provider-icons.ts";
 import {
-  detectDownloadProvider,
   DOWNLOAD_PROVIDERS,
   type DownloadProvider,
+  detectDownloadProvider,
   getProviderMeta,
 } from "../lib/providers.ts";
-import { PROVIDER_ICON_DEFS, PROVIDER_LUCIDE_ICONS } from "../lib/provider-icons.ts";
-import { renderDownloadCard } from "../ssr/download-card.tsx";
 import {
   DOWNLOADS_CACHE_SCOPE,
   DOWNLOADS_EXTRAS_KEY,
   isValidHttpUrl,
   MAX_MIRROR_PAGES,
-  parseMirrorsJson,
   PUBLIC_PAGE_SIZE,
+  parseMirrorsJson,
 } from "../lib/types.ts";
-import { AppError } from "@openrin/server/errors";
 import { DOWNLOADS_MIGRATIONS, ensureDownloadsTables } from "../migrations.ts";
-import { downloadsServerPlugin } from "../server.ts";
 import { DOWNLOADS_MCP_TOOLS } from "../server/mcp-tools.ts";
 import {
   createDownload,
@@ -38,12 +37,13 @@ import {
 } from "../server/repository.ts";
 import { createDownloadsAdminRoutes } from "../server/routes-admin.ts";
 import { createDownloadsPublicRoutes } from "../server/routes-public.ts";
+import { downloadsServerPlugin } from "../server.ts";
+import { renderDownloadCard } from "../ssr/download-card.tsx";
 import {
   buildDownloadsMirrorPaths,
   downloadsSsrPlugin,
   type MirrorableSsrPageDefinition,
 } from "../ssr.tsx";
-import manifest from "../../rin.plugin.json" with { type: "json" };
 
 function createSqliteD1(): { db: RinD1Database; raw: Database } {
   const raw = new Database(":memory:");
@@ -477,7 +477,9 @@ describe("HTTP routes & MCP tools", () => {
     );
     expect(statsRes.status).toBe(200);
     expect(statsRes.headers.get("Cache-Control")).toBe("no-store");
-    const statsBody = (await statsRes.json()) as { items: Array<{ id: number; downloadCount: number }> };
+    const statsBody = (await statsRes.json()) as {
+      items: Array<{ id: number; downloadCount: number }>;
+    };
     expect(statsBody.items).toEqual([{ id: created.id, downloadCount: 1 }]);
 
     // Verify hidden resource returns 404 on hit
@@ -495,10 +497,9 @@ describe("HTTP routes & MCP tools", () => {
     const byName = new Map(DOWNLOADS_MCP_TOOLS.map((t) => [t.name, t]));
     const mcpCtx = { rawDb: db } as never;
 
-    const badMirror = await byName.get("upsert_download")!.execute(
-      { title: "Bad", mirrors: [{ label: "XSS", url: "javascript:alert(1)" }] },
-      mcpCtx,
-    );
+    const badMirror = await byName
+      .get("upsert_download")!
+      .execute({ title: "Bad", mirrors: [{ label: "XSS", url: "javascript:alert(1)" }] }, mcpCtx);
     expect(badMirror.isError).toBe(true);
 
     const badProvider = await byName.get("upsert_download")!.execute(
@@ -529,15 +530,21 @@ describe("HTTP routes & MCP tools", () => {
     );
     expect(upCreate.mutated).toBe(true);
     expect(upCreate.cacheScope).toBe(DOWNLOADS_CACHE_SCOPE);
-    const mcpItem = (upCreate.data as { item: { id: number; mirrors: Array<{ extractCode?: string | null; provider?: string | null }> } }).item;
+    const mcpItem = (
+      upCreate.data as {
+        item: {
+          id: number;
+          mirrors: Array<{ extractCode?: string | null; provider?: string | null }>;
+        };
+      }
+    ).item;
     expect(mcpItem.mirrors[0]?.extractCode).toBe("m888");
     expect(mcpItem.mirrors[0]?.provider).toBe("baidu");
     const mcpId = mcpItem.id;
 
-    const upUpdate = await byName.get("upsert_download")!.execute(
-      { slug: "mcp-pack", version: "v2.0.0" },
-      mcpCtx,
-    );
+    const upUpdate = await byName
+      .get("upsert_download")!
+      .execute({ slug: "mcp-pack", version: "v2.0.0" }, mcpCtx);
     expect(upUpdate.mutated).toBe(true);
     expect((upUpdate.data as { action: string; item: { version: string } }).action).toBe("updated");
     expect((upUpdate.data as { item: { version: string } }).item.version).toBe("v2.0.0");
@@ -671,7 +678,7 @@ describe("SSR plugin & island helpers", () => {
       renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
     });
     const multiHtml = renderNode(multiNode as never);
-    expect(multiHtml).not.toContain("rin-download-extract\"");
+    expect(multiHtml).not.toContain('rin-download-extract"');
     expect(multiHtml).not.toContain("legacy-ignored");
     expect(multiHtml).toContain('data-provider="baidu"');
     expect(multiHtml).toContain('data-provider="quark"');
@@ -768,7 +775,9 @@ describe("SSR plugin & island helpers", () => {
         const btn = {
           dataset: { extractCode: code, copied: "false" } as Record<string, string>,
           addEventListener(event: string, cb: () => void) {
-            (listeners[event] ??= []).push(cb);
+            const list = listeners[event] ?? [];
+            list.push(cb);
+            listeners[event] = list;
           },
           querySelector(sel: string) {
             return sel === "[data-rin-download-copy-label]" ? labelEl : null;

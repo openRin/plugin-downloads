@@ -3,7 +3,11 @@ import { buildLocalizedPath, normalizeLocaleTag } from "@openrin/i18n/routing";
 
 const DOWNLOADS_PAGE_RE = /^\/downloads\/page\/([1-9]\d*)$/;
 
-export function localizeDownloadsPath(path: string, locale?: string, defaultLocale?: string): string {
+export function localizeDownloadsPath(
+  path: string,
+  locale?: string,
+  defaultLocale?: string,
+): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   if (!locale || !defaultLocale || locale === defaultLocale) {
     return cleanPath;

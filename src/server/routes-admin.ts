@@ -82,7 +82,7 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     await ensureDownloadsTables(db);
     const input = c.req.valid<CreateDownloadInput>("json");
     assertValidMirrors(input.mirrors);
-    let created;
+    let created: Awaited<ReturnType<typeof createDownload>>;
     try {
       created = await createDownload(db, input);
     } catch (err) {
@@ -101,7 +101,7 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const id = parseDownloadId(c.req.param("id"));
     const input = c.req.valid<UpdateDownloadInput>("json");
     assertValidMirrors(input.mirrors);
-    let updated;
+    let updated: Awaited<ReturnType<typeof updateDownload>>;
     try {
       updated = await updateDownload(db, id, input);
     } catch (err) {
