@@ -2,14 +2,12 @@ import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { requirePermission } from "@openrin/server/auth";
-import { setCacheScope } from "@openrin/server/cache-scope";
 import { AppError, validateJson } from "@openrin/server/errors";
 import { registerDownloadsServerErrors } from "../i18n/errors.ts";
 import {
   ADMIN_PAGE_SIZE,
   type CreateDownloadInput,
   CreateDownloadSchema,
-  DOWNLOADS_CACHE_SCOPE,
   type DownloadStatus,
   type DownloadsSettings,
   DownloadsSettingsSchema,
@@ -84,7 +82,6 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
       const db = c.get("rawDb") ?? getDb();
       const input = c.req.valid<DownloadsSettings>("json");
       const settings = await writeDownloadsSettings(db, input);
-      setCacheScope(c, "full");
       return c.json({ settings });
     },
   );
@@ -112,7 +109,6 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
       }
       throw err;
     }
-    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${created.slug}`);
     return c.json({ item: created }, 201);
   });
 
@@ -134,11 +130,6 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
       throw err;
     }
     if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    const scope =
-      updated.slug === existing.slug
-        ? `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`
-        : `${DOWNLOADS_CACHE_SCOPE}|embed:download`;
-    setCacheScope(c, scope);
     return c.json({ item: updated });
   });
 
@@ -148,7 +139,6 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const id = parseDownloadId(c.req.param("id"));
     const updated = await toggleDownloadStatus(db, id);
     if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`);
     return c.json({ item: updated });
   });
 
@@ -158,7 +148,6 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const id = parseDownloadId(c.req.param("id"));
     const deletedSlug = await deleteDownload(db, id);
     if (!deletedSlug) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    setCacheScope(c, `${DOWNLOADS_CACHE_SCOPE}|embed:download:${deletedSlug}`);
     return c.json({ ok: true });
   });
 

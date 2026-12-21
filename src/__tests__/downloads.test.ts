@@ -411,7 +411,7 @@ describe("repository CRUD & atomic hit counter", () => {
 });
 
 describe("HTTP routes & MCP tools", () => {
-  test("public hit sets cacheScope none & skipD1Bookmark; admin mutations set plugin:downloads", async () => {
+  test("public hit sets skipD1Bookmark; admin mutations and MCP tools succeed", async () => {
     const { db } = createSqliteD1();
     await ensureDownloadsTables(db);
 
@@ -478,7 +478,6 @@ describe("HTTP routes & MCP tools", () => {
       undefined,
     );
     expect(hitRes.status).toBe(200);
-    expect(hitRes.headers.get("X-Rin-Cache-Scope")).toBe("none");
     expect(hitRes.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
     expect(hitRes.headers.get("Cache-Control")).toBe("no-store");
     const hitBody = (await hitRes.json()) as { id: number; downloadCount: number };
@@ -504,7 +503,6 @@ describe("HTTP routes & MCP tools", () => {
       undefined,
     );
     expect(hiddenHitRes.status).toBe(404);
-    expect(hiddenHitRes.headers.get("X-Rin-Cache-Scope")).toBe("none");
     expect(hiddenHitRes.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
 
     // MCP tools end-to-end
@@ -576,10 +574,6 @@ describe("HTTP routes & MCP tools", () => {
     const delRes = await byName.get("delete_download")!.execute({ id: mcpId }, mcpCtx);
     expect(delRes.mutated).toBe(true);
     expect(delRes.cacheScope).toBe(`${DOWNLOADS_CACHE_SCOPE}|embed:download:mcp-pack-renamed`);
-
-    const adminSrc = readFileSync(resolve(import.meta.dir, "../server/routes-admin.ts"), "utf8");
-    expect(adminSrc).toContain("embed:download:");
-    expect(adminSrc).toContain('setCacheScope(c, "full")');
   });
 });
 
@@ -1021,7 +1015,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(putOk.status).toBe(200);
-    expect(putOk.headers.get("X-Rin-Cache-Scope")).toBe("full");
     expect(await putOk.json()).toEqual({ settings: { showPublicPage: true } });
 
     const postRes = await wrapper.fetch(
@@ -1038,9 +1031,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(postRes.status).toBe(201);
-    expect(postRes.headers.get("X-Rin-Cache-Scope")).toBe(
-      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl`,
-    );
     const createdId = ((await postRes.json()) as { item: { id: number } }).item.id;
 
     const putSameSlug = await wrapper.fetch(
@@ -1053,9 +1043,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(putSameSlug.status).toBe(200);
-    expect(putSameSlug.headers.get("X-Rin-Cache-Scope")).toBe(
-      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl`,
-    );
 
     const putNewSlug = await wrapper.fetch(
       new Request(`https://example.com/${createdId}`, {
@@ -1067,9 +1054,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(putNewSlug.status).toBe(200);
-    expect(putNewSlug.headers.get("X-Rin-Cache-Scope")).toBe(
-      `${DOWNLOADS_CACHE_SCOPE}|embed:download`,
-    );
 
     const toggleRes = await wrapper.fetch(
       new Request(`https://example.com/${createdId}/toggle-status`, { method: "POST" }),
@@ -1077,9 +1061,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(toggleRes.status).toBe(200);
-    expect(toggleRes.headers.get("X-Rin-Cache-Scope")).toBe(
-      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl-v2`,
-    );
 
     const delRes = await wrapper.fetch(
       new Request(`https://example.com/${createdId}`, { method: "DELETE" }),
@@ -1087,9 +1068,6 @@ describe("downloads security regressions", () => {
       undefined,
     );
     expect(delRes.status).toBe(200);
-    expect(delRes.headers.get("X-Rin-Cache-Scope")).toBe(
-      `${DOWNLOADS_CACHE_SCOPE}|embed:download:scoped-dl-v2`,
-    );
   });
 
   test("related entries resolve from entry_embeds and legacy entry_slug with dedup and localization", async () => {
