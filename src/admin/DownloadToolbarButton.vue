@@ -6,13 +6,12 @@ import { defineAsyncComponent, ref } from "vue";
 import type { DownloadResourceDTO } from "../lib/types.ts";
 import { type DownloadPayload, downloadsApi } from "./api.ts";
 
-interface EditorToolbarSlotProps {
+const props = defineProps<{
   insertBlock?: (md: string) => void;
   insertSnippet?: (before: string, after?: string) => void;
-}
-
-const props = defineProps<{
-  slotProps?: EditorToolbarSlotProps;
+  entrySlug?: string;
+  entryId?: number | null;
+  locale?: string;
 }>();
 
 const DownloadInsertDialog = defineAsyncComponent(() => import("./DownloadInsertDialog.vue"));
@@ -25,10 +24,10 @@ const saving = ref(false);
 
 function insertShortcode(slug: string): void {
   const token = `[[download:${slug}]]`;
-  if (typeof props.slotProps?.insertBlock === "function") {
-    props.slotProps.insertBlock(token);
-  } else if (typeof props.slotProps?.insertSnippet === "function") {
-    props.slotProps.insertSnippet(`\n\n${token}\n\n`);
+  if (typeof props.insertBlock === "function") {
+    props.insertBlock(token);
+  } else if (typeof props.insertSnippet === "function") {
+    props.insertSnippet(`\n\n${token}\n\n`);
   }
   toast.success(t("downloads.insertedToast"));
 }

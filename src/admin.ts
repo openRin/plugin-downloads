@@ -1,7 +1,12 @@
 import { defineAdminPlugin } from "@openrin/plugin-kernel/admin";
 import { Download } from "lucide-vue-next";
+import { defineAsyncComponent } from "vue";
 import { loadDownloadsAdminLocale } from "./i18n/admin-async.ts";
 import { DOWNLOADS_PLUGIN_ID } from "./lib/types.ts";
+
+const DownloadToolbarButton = defineAsyncComponent(
+  () => import("./admin/DownloadToolbarButton.vue"),
+);
 
 const EAGER_MESSAGES: Readonly<Record<string, { nav: string; insertIntoEntry: string }>> = {
   en: { nav: "Download Panels", insertIntoEntry: "Insert download card" },
@@ -21,7 +26,7 @@ export const downloadsAdminPlugin = defineAdminPlugin({
     ctx.onDispose(
       admin.addSlot("editor:toolbar", {
         id: "downloads:insert",
-        component: () => import("./admin/DownloadToolbarButton.vue"),
+        component: DownloadToolbarButton,
         order: 20,
       }),
     );

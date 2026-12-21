@@ -13,6 +13,7 @@ import {
 import type { ServerEnv } from "@openrin/server";
 import { AppError } from "@openrin/server/errors";
 import manifest from "../../rin.plugin.json" with { type: "json" };
+import { downloadsAdminPlugin } from "../admin.ts";
 import { bindDownloadCard, hydrateDownloadStats, sendDownloadHit } from "../island.ts";
 import { buildDownloadsHref, matchDownloadsPath } from "../lib/paths.ts";
 import { PROVIDER_ICON_DEFS, PROVIDER_LUCIDE_ICONS } from "../lib/provider-icons.ts";
@@ -1180,5 +1181,36 @@ describe("downloads security regressions", () => {
     expect(html).not.toContain("草稿文章");
     expect(html).not.toContain("未来文章");
     expect(html.match(/guide-post/g)?.length).toBe(1);
+  });
+
+  test("registers editor:toolbar slot as a Vue async component object", () => {
+    const slots: Array<{ slot: string; def: { id: string; component: unknown } }> = [];
+    const noop = () => () => {};
+    const mockAdmin = {
+      locale: { value: "zh-CN" },
+      addNavItem: noop,
+      addRoute: noop,
+      addRootRoute: noop,
+      addMessages: noop,
+      addLocaleLoader: noop,
+      addSlot(slot: string, def: { id: string; component: unknown }) {
+        slots.push({ slot, def });
+        return () => {};
+      },
+    };
+    downloadsAdminPlugin.apply(
+      {
+        require: () => mockAdmin,
+        onDispose: () => {},
+      } as never,
+      {},
+    );
+    const toolbar = slots.find(
+      (s) => s.slot === "editor:toolbar" && s.def.id === "downloads:insert",
+    );
+    expect(toolbar).toBeDefined();
+    expect(typeof toolbar!.def.component).toBe("object");
+    expect(toolbar!.def.component).not.toBeNull();
+    expect(typeof toolbar!.def.component).not.toBe("function");
   });
 });
