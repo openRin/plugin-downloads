@@ -774,7 +774,7 @@ describe("SSR plugin & island helpers", () => {
     expect(
       embedProvider.render({
         key: "missing",
-        data: undefined,
+        data: loadedEmbeds,
         site: { locale: "zh-CN" },
         model: {},
         renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
@@ -783,7 +783,7 @@ describe("SSR plugin & island helpers", () => {
     const embedHtml = renderNode(
       embedProvider.render({
         key: targeted.slug,
-        data: loadedEmbeds.get(targeted.slug),
+        data: loadedEmbeds,
         site: { locale: "zh-CN" },
         model: {},
         renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),

@@ -120,9 +120,10 @@ export const downloadsSsrPlugin = defineSsrPlugin({
           await ensureDownloadsTables(db);
           return getActiveDownloadsBySlugs(db, keys);
         },
-        render({ data, site, renderIsland }) {
-          if (!data) return null;
-          const resource = data as DownloadResourceDTO;
+        render({ key, data, site, renderIsland }) {
+          const resource =
+            data instanceof Map ? (data.get(key) as DownloadResourceDTO | undefined) : undefined;
+          if (!resource) return null;
           const locale =
             typeof (site as unknown as ThemeSiteViewModel).locale === "string"
               ? (site as unknown as ThemeSiteViewModel).locale
