@@ -71,7 +71,10 @@ export function isValidHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(trimmed);
     return (
-      (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname.length > 0
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      parsed.hostname.length > 0 &&
+      !parsed.username &&
+      !parsed.password
     );
   } catch {
     return false;

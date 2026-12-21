@@ -832,3 +832,11 @@ describe("SSR plugin & island helpers", () => {
     }
   });
 });
+
+describe("downloads security regressions", () => {
+  test("rejects credentialed mirror URLs", async () => {
+    const { isValidHttpUrl } = await import("../lib/types.ts");
+    expect(isValidHttpUrl("https://user:pass@example.com/file.zip")).toBe(false);
+    expect(isValidHttpUrl("https://example.com/file.zip")).toBe(true);
+  });
+});
