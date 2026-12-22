@@ -88,54 +88,70 @@ export async function updateDownload(
   id: number,
   input: SaveDownloadData,
 ): Promise<DownloadResourceDTO | null> {
-  const existing = await getDownloadById(db, id);
-  if (!existing) return null;
-
   const now = new Date().toISOString();
-  const nextSlug =
-    input.slug !== undefined ? normalizeSlug(input.slug) || existing.slug : existing.slug;
-  const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
-  const nextEntrySlug =
-    input.entrySlug !== undefined ? cleanNullableText(input.entrySlug) : existing.entrySlug;
-  const nextVersion =
-    input.version !== undefined ? cleanNullableText(input.version) : existing.version;
-  const nextFileSize =
-    input.fileSize !== undefined ? cleanNullableText(input.fileSize) : existing.fileSize;
-  const nextLicense =
-    input.license !== undefined ? cleanNullableText(input.license) : existing.license;
-  const nextExtractCode =
-    input.extractCode !== undefined ? cleanNullableText(input.extractCode) : existing.extractCode;
-  const nextNote = input.note !== undefined ? cleanNullableText(input.note) : existing.note;
-  const nextMirrors =
-    input.mirrors !== undefined ? sanitizeMirrors(input.mirrors) : existing.mirrors;
-  const nextStatus: DownloadStatus = input.status ?? existing.status;
-  const nextSortOrder =
-    input.sortOrder !== undefined && Number.isInteger(input.sortOrder)
-      ? input.sortOrder
-      : existing.sortOrder;
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  if (input.slug !== undefined) {
+    const cleaned = normalizeSlug(input.slug);
+    if (cleaned) {
+      sets.push("slug = ?");
+      binds.push(cleaned);
+    }
+  }
+  if (input.title !== undefined) {
+    sets.push("title = ?");
+    binds.push(input.title.trim());
+  }
+  if (input.entrySlug !== undefined) {
+    sets.push("entry_slug = ?");
+    binds.push(cleanNullableText(input.entrySlug));
+  }
+  if (input.version !== undefined) {
+    sets.push("version = ?");
+    binds.push(cleanNullableText(input.version));
+  }
+  if (input.fileSize !== undefined) {
+    sets.push("file_size = ?");
+    binds.push(cleanNullableText(input.fileSize));
+  }
+  if (input.license !== undefined) {
+    sets.push("license = ?");
+    binds.push(cleanNullableText(input.license));
+  }
+  if (input.extractCode !== undefined) {
+    sets.push("extract_code = ?");
+    binds.push(cleanNullableText(input.extractCode));
+  }
+  if (input.note !== undefined) {
+    sets.push("note = ?");
+    binds.push(cleanNullableText(input.note));
+  }
+  if (input.mirrors !== undefined) {
+    sets.push("mirrors_json = ?");
+    binds.push(JSON.stringify(sanitizeMirrors(input.mirrors)));
+  }
+  if (input.status !== undefined) {
+    sets.push("status = ?");
+    binds.push(input.status === "active" ? "active" : "hidden");
+  }
+  if (input.sortOrder !== undefined && Number.isInteger(input.sortOrder)) {
+    sets.push("sort_order = ?");
+    binds.push(input.sortOrder);
+  }
+  if (sets.length === 0) {
+    return getDownloadById(db, id);
+  }
+  sets.push("updated_at = ?");
+  binds.push(now, id);
 
   const row = await db
     .prepare(
       `UPDATE download_resources
-       SET slug = ?, entry_slug = ?, title = ?, version = ?, file_size = ?, license = ?, extract_code = ?, note = ?, mirrors_json = ?, status = ?, sort_order = ?, updated_at = ?
+       SET ${sets.join(", ")}
        WHERE id = ?
        RETURNING ${SELECT_COLUMNS}`,
     )
-    .bind(
-      nextSlug,
-      nextEntrySlug,
-      nextTitle,
-      nextVersion,
-      nextFileSize,
-      nextLicense,
-      nextExtractCode,
-      nextNote,
-      JSON.stringify(nextMirrors),
-      nextStatus,
-      nextSortOrder,
-      now,
-      id,
-    )
+    .bind(...binds)
     .first<DownloadRow>();
   return row ? toDownloadDto(row) : null;
 }
@@ -144,10 +160,17 @@ export async function toggleDownloadStatus(
   db: RinD1Database,
   id: number,
 ): Promise<DownloadResourceDTO | null> {
-  const existing = await getDownloadById(db, id);
-  if (!existing) return null;
-  const nextStatus: DownloadStatus = existing.status === "active" ? "hidden" : "active";
-  return updateDownload(db, id, { status: nextStatus });
+  const now = new Date().toISOString();
+  const row = await db
+    .prepare(
+      `UPDATE download_resources
+       SET status = CASE WHEN status = 'active' THEN 'hidden' ELSE 'active' END, updated_at = ?
+       WHERE id = ?
+       RETURNING ${SELECT_COLUMNS}`,
+    )
+    .bind(now, id)
+    .first<DownloadRow>();
+  return row ? toDownloadDto(row) : null;
 }
 
 export async function deleteDownload(db: RinD1Database, id: number): Promise<string | null> {
