@@ -58,4 +58,19 @@ export async function ensureDownloadsTables(db: RinD1Database): Promise<void> {
   return task;
 }
 
+export function isMissingDownloadsSchemaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /no such (?:table|column)/i.test(msg);
+}
+
+export async function withDownloadsSchema<T>(db: RinD1Database, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingDownloadsSchemaError(err)) throw err;
+    await ensureDownloadsTables(db);
+    return fn();
+  }
+}
+
 export default DOWNLOADS_MIGRATIONS;

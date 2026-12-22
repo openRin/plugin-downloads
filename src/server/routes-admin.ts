@@ -15,7 +15,7 @@ import {
   type UpdateDownloadInput,
   UpdateDownloadSchema,
 } from "../lib/types.ts";
-import { ensureDownloadsTables } from "../migrations.ts";
+import { ensureDownloadsTables, withDownloadsSchema } from "../migrations.ts";
 import {
   createDownload,
   deleteDownload,
@@ -60,12 +60,13 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
 
   app.get("/", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const page = Number(c.req.query("page") ?? "1") || 1;
     const pageSize = Number(c.req.query("pageSize") ?? String(ADMIN_PAGE_SIZE)) || ADMIN_PAGE_SIZE;
     const status = parseStatusFilter(c.req.query("status"));
     const query = c.req.query("q") ?? "";
-    const result = await listDownloads(db, { page, pageSize, status, query });
+    const result = await withDownloadsSchema(db, () =>
+      listDownloads(db, { page, pageSize, status, query }),
+    );
     return c.json(result);
   });
 
@@ -88,9 +89,8 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
 
   app.get("/:id", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const id = parseDownloadId(c.req.param("id"));
-    const item = await getDownloadById(db, id);
+    const item = await withDownloadsSchema(db, () => getDownloadById(db, id));
     if (!item) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
     return c.json({ item });
   });

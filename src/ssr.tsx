@@ -22,7 +22,7 @@ import {
   MAX_MIRROR_PAGES,
   PUBLIC_PAGE_SIZE,
 } from "./lib/types.ts";
-import { ensureDownloadsTables } from "./migrations.ts";
+import { withDownloadsSchema } from "./migrations.ts";
 import { findRelatedEntriesForDownloads } from "./server/related-entries.ts";
 import {
   countPublicDownloads,
@@ -70,8 +70,7 @@ export type MirrorableSsrPageDefinition<TData> = SsrPageDefinition<TData> & {
 export async function buildDownloadsMirrorPaths(ctx: MirrorPathsContext): Promise<string[]> {
   const settings = await readDownloadsSettings(ctx.db);
   if (!settings.showPublicPage) return [];
-  await ensureDownloadsTables(ctx.db);
-  const total = await countPublicDownloads(ctx.db);
+  const total = await withDownloadsSchema(ctx.db, () => countPublicDownloads(ctx.db));
   const totalPages = Math.min(
     MAX_MIRROR_PAGES,
     Math.max(1, Math.ceil(total / Math.max(1, PUBLIC_PAGE_SIZE))),
@@ -117,8 +116,7 @@ export const downloadsSsrPlugin = defineSsrPlugin({
       ssr.addProseEmbed("download", {
         async loadBatch({ db, keys }) {
           if (keys.length === 0) return new Map<string, DownloadResourceDTO>();
-          await ensureDownloadsTables(db);
-          return getActiveDownloadsBySlugs(db, keys);
+          return withDownloadsSchema(db, () => getActiveDownloadsBySlugs(db, keys));
         },
         render({ key, data, site, renderIsland }) {
           const resource =
@@ -227,13 +225,14 @@ export const downloadsSsrPlugin = defineSsrPlugin({
           readDownloadsSettingsFromSiteHint(siteRec) ?? (await readDownloadsSettings(db));
         if (!settings.showPublicPage) return null;
 
-        await ensureDownloadsTables(db);
         const page = resolveRequestedPage(url, params);
-        const result = await listDownloads(db, {
-          page,
-          pageSize: PUBLIC_PAGE_SIZE,
-          publicOnly: true,
-        });
+        const result = await withDownloadsSchema(db, () =>
+          listDownloads(db, {
+            page,
+            pageSize: PUBLIC_PAGE_SIZE,
+            publicOnly: true,
+          }),
+        );
         const locale =
           typeof ctxLocale === "string"
             ? ctxLocale
