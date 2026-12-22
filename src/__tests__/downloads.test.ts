@@ -1191,4 +1191,93 @@ describe("downloads security regressions", () => {
     expect(toolbar!.def.component).not.toBeNull();
     expect(typeof toolbar!.def.component).not.toBe("function");
   });
+
+  test("public GET routes run zero DDL and POST /:id/hit degrades gracefully when D1 cannot write", async () => {
+    const { db } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    const created = await createDownload(db, {
+      title: "RO Kit",
+      mirrors: [{ label: "Direct", url: "https://example.com/ro.zip" }],
+    });
+
+    const ddlSqls: string[] = [];
+    const readOnlyDb = {
+      prepare(sql: string) {
+        const inner = db.prepare(sql);
+        const isDdl = /^\s*(CREATE|ALTER|DROP)\b/i.test(sql);
+        const isWrite = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
+        const wrap = (stmt: unknown): unknown => {
+          const s = stmt as {
+            bind: (...args: unknown[]) => unknown;
+            first: () => Promise<unknown>;
+            all: () => Promise<unknown>;
+            run: () => Promise<unknown>;
+          };
+          return {
+            _raw: s,
+            bind: (...args: unknown[]) => wrap(s.bind(...args)),
+            first: async () => {
+              if (isDdl) ddlSqls.push(sql);
+              if (isWrite) throw new Error("D1_ERROR: daily row write limit exceeded");
+              return s.first();
+            },
+            all: async () => {
+              if (isDdl) ddlSqls.push(sql);
+              if (isWrite) throw new Error("D1_ERROR: daily row write limit exceeded");
+              return s.all();
+            },
+            run: async () => {
+              if (isDdl) ddlSqls.push(sql);
+              if (isWrite) throw new Error("D1_ERROR: daily row write limit exceeded");
+              return s.run();
+            },
+          };
+        };
+        return wrap(inner);
+      },
+      batch: (stmts: Array<{ _raw: unknown }>) => db.batch(stmts.map((s) => s._raw) as never),
+    };
+
+    const publicRouter = createDownloadsPublicRoutes(() => readOnlyDb as never);
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const listRes = await publicRouter.fetch(
+        new Request("https://example.com/"),
+        { DB: readOnlyDb } as never,
+        undefined,
+      );
+      expect(listRes.status).toBe(200);
+
+      const statsRes = await publicRouter.fetch(
+        new Request(`https://example.com/stats?ids=${created.id}`),
+        { DB: readOnlyDb } as never,
+        undefined,
+      );
+      expect(statsRes.status).toBe(200);
+
+      const detailRes = await publicRouter.fetch(
+        new Request(`https://example.com/${created.id}`),
+        { DB: readOnlyDb } as never,
+        undefined,
+      );
+      expect(detailRes.status).toBe(200);
+
+      const hitRes = await publicRouter.fetch(
+        new Request(`https://example.com/${created.id}/hit`, { method: "POST" }),
+        { DB: readOnlyDb } as never,
+        undefined,
+      );
+      expect(hitRes.status).toBe(200);
+      expect(hitRes.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+      expect(await hitRes.json()).toEqual({
+        id: created.id,
+        downloadCount: 0,
+        degraded: true,
+      });
+      expect(ddlSqls).toHaveLength(0);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
 });
