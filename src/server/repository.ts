@@ -29,7 +29,7 @@ export const SELECT_COLUMNS =
   "id, slug, entry_slug, title, version, file_size, license, extract_code, note, mirrors_json, download_count, status, sort_order, created_at, updated_at";
 
 function normalizeStatus(raw: string): DownloadStatus {
-  return raw === "hidden" ? "hidden" : "active";
+  return raw === "active" ? "active" : "hidden";
 }
 
 export function toDownloadDto(row: DownloadRow): DownloadResourceDTO {
