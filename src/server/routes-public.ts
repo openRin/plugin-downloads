@@ -1,6 +1,7 @@
 import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
+import { skipD1Bookmark } from "@openrin/server/d1-session";
 import { AppError } from "@openrin/server/errors";
 import { rateLimit } from "@openrin/server/rate-limit";
 import { registerDownloadsServerErrors } from "../i18n/errors.ts";
@@ -100,7 +101,7 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
     "/:id/hit",
     rateLimit({ scope: "downloads:hit", limit: 60, windowSec: 60 }),
     async (c) => {
-      c.header("X-Rin-Skip-D1-Bookmark", "1");
+      skipD1Bookmark(c);
 
       const db = c.get("rawDb") ?? getDb();
       const id = parseDownloadId(c.req.param("id"));

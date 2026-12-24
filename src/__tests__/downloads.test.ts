@@ -1280,4 +1280,70 @@ describe("downloads security regressions", () => {
       console.warn = origWarn;
     }
   });
+
+  test("MCP list_downloads runs zero DDL on warm DB and auto-inits on missing table", async () => {
+    const listTool = DOWNLOADS_MCP_TOOLS.find((t) => t.name === "list_downloads")!;
+
+    const spyOnDb = (baseDb: RinD1Database) => {
+      const ddlSqls: string[] = [];
+      const ddlRe = /^\s*(CREATE|ALTER|DROP)\b/i;
+      const wrapped = {
+        prepare(sql: string) {
+          const inner = baseDb.prepare(sql);
+          const wrap = (stmt: RinD1PreparedStatement): RinD1PreparedStatement =>
+            ({
+              _raw: stmt,
+              _sql: sql,
+              bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+              first: async () => {
+                if (ddlRe.test(sql)) ddlSqls.push(sql);
+                return stmt.first();
+              },
+              all: async () => {
+                if (ddlRe.test(sql)) ddlSqls.push(sql);
+                return stmt.all();
+              },
+              run: async () => {
+                if (ddlRe.test(sql)) ddlSqls.push(sql);
+                return stmt.run();
+              },
+            }) as unknown as RinD1PreparedStatement;
+          return wrap(inner);
+        },
+        batch: (stmts: Array<{ _raw: RinD1PreparedStatement; _sql: string }>) => {
+          for (const s of stmts) {
+            if (ddlRe.test(s._sql)) ddlSqls.push(s._sql);
+          }
+          return baseDb.batch(stmts.map((s) => s._raw));
+        },
+      } as unknown as RinD1Database;
+      return { db: wrapped, ddlSqls };
+    };
+
+    // Warm DB: wrapper is a fresh object not in ensuredDbs, yet list_downloads must run 0 DDL.
+    const warmBase = createSqliteD1().db;
+    await ensureDownloadsTables(warmBase);
+    await createDownload(warmBase, {
+      slug: "warm-item",
+      title: "Warm Item",
+      mirrors: [{ label: "Direct", url: "https://example.com/warm.zip" }],
+    });
+    const warm = spyOnDb(warmBase);
+    const warmRes = await listTool.execute({}, { rawDb: warm.db } as never);
+    expect(warmRes.isError).toBeUndefined();
+    expect((warmRes.data as { items: Array<{ slug: string }> }).items[0]?.slug).toBe("warm-item");
+    expect(warm.ddlSqls).toHaveLength(0);
+
+    // Cold DB: missing table triggers lazy schema init via withDownloadsSchema and succeeds.
+    const cold = spyOnDb(createSqliteD1().db);
+    const coldRes = await listTool.execute({}, { rawDb: cold.db } as never);
+    expect(coldRes.isError).toBeUndefined();
+    expect((coldRes.data as { items: unknown[]; total: number }).total).toBe(0);
+    expect(cold.ddlSqls.length).toBeGreaterThan(0);
+
+    const coldDdlCountAfterInit = cold.ddlSqls.length;
+    const coldRes2 = await listTool.execute({}, { rawDb: cold.db } as never);
+    expect(coldRes2.isError).toBeUndefined();
+    expect(cold.ddlSqls.length).toBe(coldDdlCountAfterInit);
+  });
 });
