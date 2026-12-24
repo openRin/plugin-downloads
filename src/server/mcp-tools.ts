@@ -10,7 +10,7 @@ import {
   MAX_MIRRORS,
   normalizeSlug,
 } from "../lib/types.ts";
-import { ensureDownloadsTables } from "../migrations.ts";
+import { ensureDownloadsTables, withDownloadsSchema } from "../migrations.ts";
 import {
   createDownload,
   deleteDownload,
@@ -88,19 +88,20 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
     async execute(args, ctx) {
       const db = ctx.rawDb ?? ctx.db;
       if (!db) return { data: { error: "Database unavailable" }, isError: true };
-      await ensureDownloadsTables(db);
       const rawPage = Number(args.page ?? 1);
       const rawSize = Number(args.pageSize ?? ADMIN_PAGE_SIZE);
-      const result = await listDownloads(db, {
-        page: Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1,
-        pageSize:
-          Number.isFinite(rawSize) && rawSize > 0
-            ? Math.min(50, Math.floor(rawSize))
-            : ADMIN_PAGE_SIZE,
-        status: parseStatusArg(args.status),
-        entrySlug: typeof args.entrySlug === "string" ? args.entrySlug.trim() || null : null,
-        query: typeof args.q === "string" ? args.q : undefined,
-      });
+      const result = await withDownloadsSchema(db, () =>
+        listDownloads(db, {
+          page: Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1,
+          pageSize:
+            Number.isFinite(rawSize) && rawSize > 0
+              ? Math.min(50, Math.floor(rawSize))
+              : ADMIN_PAGE_SIZE,
+          status: parseStatusArg(args.status),
+          entrySlug: typeof args.entrySlug === "string" ? args.entrySlug.trim() || null : null,
+          query: typeof args.q === "string" ? args.q : undefined,
+        }),
+      );
       return { data: result };
     },
   },
