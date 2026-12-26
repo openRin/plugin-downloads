@@ -43,6 +43,7 @@
   overflow-wrap: anywhere;
   transition: color var(--rin-motion-fast, 140ms ease);
   &:hover { color: var(--rin-accent); text-decoration: underline; text-underline-offset: 2px; }
+  &:focus-visible { outline: 2px solid var(--rin-accent); outline-offset: 2px; border-radius: 2px; }
 }
 
 .rin-download-card, .rin-downloads-empty {
@@ -130,6 +131,7 @@
   transition: border-color var(--rin-motion-fast, 140ms ease), color var(--rin-motion-fast, 140ms ease);
 
   &:hover { border-color: var(--rin-accent); color: var(--rin-accent); }
+  &:focus-visible { outline: 2px solid var(--rin-accent); outline-offset: 2px; }
   &[data-copied="true"] { border-color: var(--rin-success); color: var(--rin-success); }
 }
 
@@ -168,6 +170,11 @@
   &:hover .rin-download-mirror-label,
   &:hover .rin-download-mirror-action {
     color: var(--rin-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: -2px;
   }
 }
 
@@ -281,4 +288,5 @@
   text-decoration: none;
 
   &:hover { border-color: var(--rin-accent); color: var(--rin-accent); }
+  &:focus-visible { outline: 2px solid var(--rin-accent); outline-offset: 2px; }
 }

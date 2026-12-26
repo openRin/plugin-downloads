@@ -22,7 +22,7 @@ import {
   MAX_MIRROR_PAGES,
   PUBLIC_PAGE_SIZE,
 } from "./lib/types.ts";
-import { withDownloadsSchema } from "./migrations.ts";
+import { catchMissingDownloadsSchema } from "./migrations.ts";
 import { findRelatedEntriesForDownloads } from "./server/related-entries.ts";
 import {
   countPublicDownloads,
@@ -70,7 +70,11 @@ export type MirrorableSsrPageDefinition<TData> = SsrPageDefinition<TData> & {
 export async function buildDownloadsMirrorPaths(ctx: MirrorPathsContext): Promise<string[]> {
   const settings = await readDownloadsSettings(ctx.db);
   if (!settings.showPublicPage) return [];
-  const total = await withDownloadsSchema(ctx.db, () => countPublicDownloads(ctx.db));
+  const total = await catchMissingDownloadsSchema(
+    () => countPublicDownloads(ctx.db),
+    () => -1,
+  );
+  if (total < 0) return [];
   const totalPages = Math.min(
     MAX_MIRROR_PAGES,
     Math.max(1, Math.ceil(total / Math.max(1, PUBLIC_PAGE_SIZE))),
@@ -116,7 +120,10 @@ export const downloadsSsrPlugin = defineSsrPlugin({
       ssr.addProseEmbed("download", {
         async loadBatch({ db, keys }) {
           if (keys.length === 0) return new Map<string, DownloadResourceDTO>();
-          return withDownloadsSchema(db, () => getActiveDownloadsBySlugs(db, keys));
+          return catchMissingDownloadsSchema(
+            () => getActiveDownloadsBySlugs(db, keys),
+            () => new Map<string, DownloadResourceDTO>(),
+          );
         },
         render({ key, data, site, renderIsland }) {
           const resource =
@@ -226,12 +233,9 @@ export const downloadsSsrPlugin = defineSsrPlugin({
         if (!settings.showPublicPage) return null;
 
         const page = resolveRequestedPage(url, params);
-        const result = await withDownloadsSchema(db, () =>
-          listDownloads(db, {
-            page,
-            pageSize: PUBLIC_PAGE_SIZE,
-            publicOnly: true,
-          }),
+        const result = await catchMissingDownloadsSchema(
+          () => listDownloads(db, { page, pageSize: PUBLIC_PAGE_SIZE, publicOnly: true }),
+          () => ({ items: [], total: 0, page: 1, pageSize: PUBLIC_PAGE_SIZE }),
         );
         const locale =
           typeof ctxLocale === "string"
