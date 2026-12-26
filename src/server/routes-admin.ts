@@ -1,8 +1,14 @@
 import type { RinD1Database } from "@openrin/contracts";
-import { Router } from "@openrin/contracts/router";
+import { Router, type RouterContext } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { requirePermission } from "@openrin/server/auth";
-import { AppError, validateJson } from "@openrin/server/errors";
+import { skipD1Bookmark } from "@openrin/server/d1-session";
+import {
+  AppError,
+  isD1ReadOnlyOrQuotaError,
+  localizedErrorPayload,
+  validateJson,
+} from "@openrin/server/errors";
 import { registerDownloadsServerErrors } from "../i18n/errors.ts";
 import {
   ADMIN_PAGE_SIZE,
@@ -15,7 +21,7 @@ import {
   type UpdateDownloadInput,
   UpdateDownloadSchema,
 } from "../lib/types.ts";
-import { ensureDownloadsTables, withDownloadsSchema } from "../migrations.ts";
+import { catchMissingDownloadsSchema, ensureDownloadsTables } from "../migrations.ts";
 import {
   createDownload,
   deleteDownload,
@@ -53,6 +59,15 @@ function assertValidMirrors(mirrors: ReadonlyArray<{ url: string }> | undefined)
   }
 }
 
+async function d1QuotaResponse(c: RouterContext<ServerEnv>) {
+  skipD1Bookmark(c);
+  return c.json(
+    await localizedErrorPayload(c, "SERVICE_UNAVAILABLE", "common.d1QuotaExceeded"),
+    503,
+    { "X-Rin-Degraded": "d1-write-quota" },
+  );
+}
+
 export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
   registerDownloadsServerErrors();
   const app = new Router<ServerEnv>();
@@ -64,8 +79,14 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     const pageSize = Number(c.req.query("pageSize") ?? String(ADMIN_PAGE_SIZE)) || ADMIN_PAGE_SIZE;
     const status = parseStatusFilter(c.req.query("status"));
     const query = c.req.query("q") ?? "";
-    const result = await withDownloadsSchema(db, () =>
-      listDownloads(db, { page, pageSize, status, query }),
+    const result = await catchMissingDownloadsSchema(
+      () => listDownloads(db, { page, pageSize, status, query }),
+      () => ({
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: Math.max(1, Math.min(50, Math.floor(pageSize))),
+      }),
     );
     return c.json(result);
   });
@@ -82,73 +103,109 @@ export function createDownloadsAdminRoutes(getDb: () => RinD1Database) {
     async (c) => {
       const db = c.get("rawDb") ?? getDb();
       const input = c.req.valid<DownloadsSettings>("json");
-      const settings = await writeDownloadsSettings(db, input);
-      return c.json({ settings });
+      try {
+        const settings = await writeDownloadsSettings(db, input);
+        return c.json({ settings });
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          console.warn("[downloads] settings save degraded due to D1 quota/read-only:", err);
+          return d1QuotaResponse(c);
+        }
+        throw err;
+      }
     },
   );
 
   app.get("/:id", async (c) => {
     const db = c.get("rawDb") ?? getDb();
     const id = parseDownloadId(c.req.param("id"));
-    const item = await withDownloadsSchema(db, () => getDownloadById(db, id));
+    const item = await catchMissingDownloadsSchema(
+      () => getDownloadById(db, id),
+      () => null,
+    );
     if (!item) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
     return c.json({ item });
   });
 
   app.post("/", validateJson(CreateDownloadSchema, "downloads.invalidPayload"), async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const input = c.req.valid<CreateDownloadInput>("json");
     assertValidMirrors(input.mirrors);
-    let created: Awaited<ReturnType<typeof createDownload>>;
     try {
-      created = await createDownload(db, input);
+      await ensureDownloadsTables(db);
+      const created = await createDownload(db, input);
+      return c.json({ item: created }, 201);
     } catch (err) {
       if (isUniqueConstraintError(err)) {
         throw new AppError("CONFLICT", 409, "downloads.duplicateSlug");
       }
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        console.warn("[downloads] create degraded due to D1 quota/read-only:", err);
+        return d1QuotaResponse(c);
+      }
       throw err;
     }
-    return c.json({ item: created }, 201);
   });
 
   app.put("/:id", validateJson(UpdateDownloadSchema, "downloads.invalidPayload"), async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const id = parseDownloadId(c.req.param("id"));
     const input = c.req.valid<UpdateDownloadInput>("json");
     assertValidMirrors(input.mirrors);
-    const existing = await getDownloadById(db, id);
-    if (!existing) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    let updated: Awaited<ReturnType<typeof updateDownload>>;
     try {
-      updated = await updateDownload(db, id, input);
+      await ensureDownloadsTables(db);
+      const existing = await getDownloadById(db, id);
+      if (!existing) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+      const updated = await updateDownload(db, id, input);
+      if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+      return c.json({ item: updated });
     } catch (err) {
+      if (err instanceof AppError) throw err;
       if (isUniqueConstraintError(err)) {
         throw new AppError("CONFLICT", 409, "downloads.duplicateSlug");
       }
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        console.warn("[downloads] update degraded due to D1 quota/read-only:", err);
+        return d1QuotaResponse(c);
+      }
       throw err;
     }
-    if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    return c.json({ item: updated });
   });
 
   app.post("/:id/toggle-status", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const id = parseDownloadId(c.req.param("id"));
-    const updated = await toggleDownloadStatus(db, id);
-    if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    return c.json({ item: updated });
+    try {
+      await ensureDownloadsTables(db);
+      const updated = await toggleDownloadStatus(db, id);
+      if (!updated) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+      return c.json({ item: updated });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        console.warn("[downloads] toggle-status degraded due to D1 quota/read-only:", err);
+        return d1QuotaResponse(c);
+      }
+      throw err;
+    }
   });
 
   app.delete("/:id", async (c) => {
     const db = c.get("rawDb") ?? getDb();
-    await ensureDownloadsTables(db);
     const id = parseDownloadId(c.req.param("id"));
-    const deletedSlug = await deleteDownload(db, id);
-    if (!deletedSlug) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
-    return c.json({ ok: true });
+    try {
+      await ensureDownloadsTables(db);
+      const deletedSlug = await deleteDownload(db, id);
+      if (!deletedSlug) throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (isD1ReadOnlyOrQuotaError(err)) {
+        console.warn("[downloads] delete degraded due to D1 quota/read-only:", err);
+        return d1QuotaResponse(c);
+      }
+      throw err;
+    }
   });
 
   return app;

@@ -63,6 +63,18 @@ export function isMissingDownloadsSchemaError(err: unknown): boolean {
   return /no such (?:table|column)/i.test(msg);
 }
 
+export async function catchMissingDownloadsSchema<T>(
+  fn: () => Promise<T>,
+  onMissing: () => T,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isMissingDownloadsSchemaError(err)) throw err;
+    return onMissing();
+  }
+}
+
 export async function withDownloadsSchema<T>(db: RinD1Database, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();

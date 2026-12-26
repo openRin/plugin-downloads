@@ -2,20 +2,11 @@ import type { RinD1Database } from "@openrin/contracts";
 import { Router } from "@openrin/contracts/router";
 import type { ServerEnv } from "@openrin/server";
 import { skipD1Bookmark } from "@openrin/server/d1-session";
-import { AppError } from "@openrin/server/errors";
+import { AppError, isD1ReadOnlyOrQuotaError } from "@openrin/server/errors";
 import { rateLimit } from "@openrin/server/rate-limit";
 import { registerDownloadsServerErrors } from "../i18n/errors.ts";
 import { MAX_PUBLIC_PAGE_SIZE, MAX_STATS_BATCH_IDS, PUBLIC_PAGE_SIZE } from "../lib/types.ts";
-import { withDownloadsSchema } from "../migrations.ts";
-
-const D1_WRITE_DEGRADED_RE =
-  /\bD1_ERROR\b.*(?:daily row (?:write|read) limit|exceeded.*(?:quota|limit)|storage limit|free tier)|attempt to write a readonly database|SQLITE_READONLY|database is read-only/i;
-
-function isD1WriteDegradedError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return D1_WRITE_DEGRADED_RE.test(msg);
-}
-
+import { catchMissingDownloadsSchema, isMissingDownloadsSchemaError } from "../migrations.ts";
 import {
   getDownloadById,
   getDownloadStatsByIds,
@@ -62,14 +53,16 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
     const entrySlug = c.req.query("entrySlug")?.trim() || null;
     const query = c.req.query("q") ?? "";
 
-    const result = await withDownloadsSchema(db, () =>
-      listDownloads(db, {
-        page,
-        pageSize,
-        publicOnly: true,
-        entrySlug,
-        query,
-      }),
+    const result = await catchMissingDownloadsSchema(
+      () =>
+        listDownloads(db, {
+          page,
+          pageSize,
+          publicOnly: true,
+          entrySlug,
+          query,
+        }),
+      () => ({ items: [], total: 0, page: 1, pageSize }),
     );
     c.header("Cache-Control", "public, max-age=30, s-maxage=60");
     return c.json(result);
@@ -82,15 +75,21 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
     if (ids.length === 0) {
       return c.json({ items: [] });
     }
-    const items = await withDownloadsSchema(db, () => getDownloadStatsByIds(db, ids));
+    const items = await catchMissingDownloadsSchema(
+      () => getDownloadStatsByIds(db, ids),
+      () => [],
+    );
     return c.json({ items });
   });
 
   app.get("/:id", async (c) => {
     const db = c.get("rawDb") ?? getDb();
     const id = parseDownloadId(c.req.param("id"));
-    const item = await withDownloadsSchema(db, () => getDownloadById(db, id));
-    if (!item || item.status !== "active") {
+    const item = await catchMissingDownloadsSchema(
+      () => getDownloadById(db, id),
+      () => null,
+    );
+    if (item?.status !== "active") {
       throw new AppError("NOT_FOUND", 404, "downloads.notFound");
     }
     c.header("Cache-Control", "no-store");
@@ -107,19 +106,26 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
       const id = parseDownloadId(c.req.param("id"));
       c.header("Cache-Control", "no-store");
       try {
-        const stats = await withDownloadsSchema(db, () => incrementDownloadCount(db, id));
+        const stats = await incrementDownloadCount(db, id);
         if (!stats) {
           throw new AppError("NOT_FOUND", 404, "downloads.notFound");
         }
         return c.json(stats);
       } catch (err) {
-        if (err instanceof AppError || !isD1WriteDegradedError(err)) throw err;
+        if (err instanceof AppError) throw err;
+        if (isMissingDownloadsSchemaError(err)) {
+          throw new AppError("NOT_FOUND", 404, "downloads.notFound");
+        }
+        if (!isD1ReadOnlyOrQuotaError(err)) throw err;
         console.warn(
           "[downloads] D1 write unavailable; returning current count without increment:",
           err,
         );
-        const item = await withDownloadsSchema(db, () => getDownloadById(db, id));
-        if (!item || item.status !== "active") {
+        const item = await catchMissingDownloadsSchema(
+          () => getDownloadById(db, id),
+          () => null,
+        );
+        if (item?.status !== "active") {
           throw new AppError("NOT_FOUND", 404, "downloads.notFound");
         }
         c.header("X-Rin-Degraded", "d1-write-quota");

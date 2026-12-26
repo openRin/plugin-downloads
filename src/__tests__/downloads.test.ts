@@ -125,6 +125,7 @@ describe("manifest, docs & style guards", () => {
   test("manifest matches manifestVersion 2 contract", () => {
     expect(manifest.manifestVersion).toBe(2);
     expect(manifest.id).toBe("downloads");
+    expect(manifest.affectsPublicSite).toBe(true);
     expect(manifest.islands.downloads).toBe("./src/island.ts");
     expect(manifest.serverCapabilities.routes).toEqual(["/v1/admin/downloads", "/v1/downloads"]);
     expect(manifest.serverCapabilities.publicReadRoutes).toEqual(["/v1/downloads"]);
@@ -1345,5 +1346,325 @@ describe("downloads security regressions", () => {
     const coldRes2 = await listTool.execute({}, { rawDb: cold.db } as never);
     expect(coldRes2.isError).toBeUndefined();
     expect(cold.ddlSqls.length).toBe(coldDdlCountAfterInit);
+  });
+
+  test("all GET/SSR/embed/mirror paths run zero DDL/PRAGMA on cold missing-schema DB", async () => {
+    const { db } = createSqliteD1();
+    const ddlOrPragmaSqls: string[] = [];
+    const ddlOrPragmaRe = /^\s*(CREATE|ALTER|DROP|PRAGMA)\b/i;
+
+    const coldReadOnlyDb = {
+      prepare(sql: string) {
+        const inner = db.prepare(sql);
+        const wrap = (stmt: RinD1PreparedStatement): RinD1PreparedStatement =>
+          ({
+            _raw: stmt,
+            _sql: sql,
+            bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+            first: async () => {
+              if (ddlOrPragmaRe.test(sql)) {
+                ddlOrPragmaSqls.push(sql);
+                throw new Error("D1_ERROR: daily row write limit exceeded");
+              }
+              return stmt.first();
+            },
+            all: async () => {
+              if (ddlOrPragmaRe.test(sql)) {
+                ddlOrPragmaSqls.push(sql);
+                throw new Error("D1_ERROR: daily row write limit exceeded");
+              }
+              return stmt.all();
+            },
+            run: async () => {
+              if (ddlOrPragmaRe.test(sql)) {
+                ddlOrPragmaSqls.push(sql);
+                throw new Error("D1_ERROR: daily row write limit exceeded");
+              }
+              return stmt.run();
+            },
+          }) as unknown as RinD1PreparedStatement;
+        return wrap(inner);
+      },
+      batch: (stmts: Array<{ _raw: RinD1PreparedStatement; _sql: string }>) => {
+        for (const s of stmts) {
+          if (ddlOrPragmaRe.test(s._sql)) {
+            ddlOrPragmaSqls.push(s._sql);
+            throw new Error("D1_ERROR: daily row write limit exceeded");
+          }
+        }
+        return db.batch(stmts.map((s) => s._raw));
+      },
+    } as unknown as RinD1Database;
+
+    const publicRouter = createDownloadsPublicRoutes(() => coldReadOnlyDb);
+    publicRouter.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 404);
+      }
+      throw err;
+    });
+
+    const pubList = await publicRouter.fetch(
+      new Request("https://example.com/"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(pubList.status).toBe(200);
+    expect(await pubList.json()).toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: PUBLIC_PAGE_SIZE,
+    });
+
+    const pubStats = await publicRouter.fetch(
+      new Request("https://example.com/stats?ids=1,2"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(pubStats.status).toBe(200);
+    expect(await pubStats.json()).toEqual({ items: [] });
+
+    const pubDetail = await publicRouter.fetch(
+      new Request("https://example.com/1"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(pubDetail.status).toBe(404);
+
+    const pubHit = await publicRouter.fetch(
+      new Request("https://example.com/1/hit", { method: "POST" }),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(pubHit.status).toBe(404);
+    expect(pubHit.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+
+    const adminWrapper = new Router<ServerEnv>();
+    adminWrapper.use("*", async (c, next) => {
+      c.set("user", { id: 1, role: "admin" } as never);
+      c.set("rawDb", coldReadOnlyDb as never);
+      await next();
+    });
+    adminWrapper.route(
+      "/",
+      createDownloadsAdminRoutes(() => coldReadOnlyDb),
+    );
+    adminWrapper.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 404);
+      }
+      throw err;
+    });
+
+    const adminList = await adminWrapper.fetch(
+      new Request("https://example.com/"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(adminList.status).toBe(200);
+    expect(await adminList.json()).toEqual({ items: [], total: 0, page: 1, pageSize: 20 });
+
+    const adminSettings = await adminWrapper.fetch(
+      new Request("https://example.com/settings"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(adminSettings.status).toBe(200);
+    expect(await adminSettings.json()).toEqual({ settings: { showPublicPage: false } });
+
+    const adminDetail = await adminWrapper.fetch(
+      new Request("https://example.com/1"),
+      { DB: coldReadOnlyDb } as never,
+      undefined,
+    );
+    expect(adminDetail.status).toBe(404);
+
+    const pages = new Map<string, MirrorableSsrPageDefinition<unknown>>();
+    const proseEmbeds = new Map<string, SsrProseEmbedProvider>();
+    downloadsSsrPlugin.apply(
+      {
+        require() {
+          return {
+            addNavItem: () => () => {},
+            addProseEmbed: (type: string, provider: SsrProseEmbedProvider) => {
+              proseEmbeds.set(type, provider);
+              return () => {};
+            },
+            extendPageBatch: () => () => {},
+            addSlot: () => () => {},
+            addPage: (def: SsrPageDefinition<unknown>) => {
+              pages.set(def.id, def as MirrorableSsrPageDefinition<unknown>);
+              return () => {};
+            },
+          };
+        },
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+
+    // Seed site_settings only (download_resources still missing) to exercise mirrorPaths count query.
+    const { db: settingsOnlyBase, raw: settingsOnlyRaw } = createSqliteD1();
+    settingsOnlyRaw.exec(
+      `CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
+       INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES ('downloads.settings', '{"showPublicPage":true}', 1, '2026-12-21T00:00:00.000Z');`,
+    );
+    const settingsOnlyColdDb = {
+      prepare(sql: string) {
+        const inner = settingsOnlyBase.prepare(sql);
+        const wrap = (stmt: RinD1PreparedStatement): RinD1PreparedStatement =>
+          ({
+            _raw: stmt,
+            bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+            first: async () => {
+              if (ddlOrPragmaRe.test(sql)) ddlOrPragmaSqls.push(sql);
+              return stmt.first();
+            },
+            all: async () => {
+              if (ddlOrPragmaRe.test(sql)) ddlOrPragmaSqls.push(sql);
+              return stmt.all();
+            },
+            run: async () => {
+              if (ddlOrPragmaRe.test(sql)) ddlOrPragmaSqls.push(sql);
+              return stmt.run();
+            },
+          }) as unknown as RinD1PreparedStatement;
+        return wrap(inner);
+      },
+      batch: (stmts: Array<{ _raw: RinD1PreparedStatement }>) =>
+        settingsOnlyBase.batch(stmts.map((s) => s._raw)),
+    } as unknown as RinD1Database;
+
+    const mirrors = await buildDownloadsMirrorPaths({
+      db: settingsOnlyColdDb,
+      locales: ["zh-CN", "en"],
+      defaultLocale: "zh-CN",
+    });
+    expect(mirrors).toEqual([]);
+
+    const embedRes = (await proseEmbeds.get("download")!.loadBatch!({
+      db: coldReadOnlyDb,
+      keys: ["missing-a"],
+      locale: "zh-CN",
+    })) as Map<string, unknown>;
+    expect(embedRes.size).toBe(0);
+
+    const pageRes = await pages.get("downloads")!.load(
+      {
+        db: coldReadOnlyDb,
+        url: new URL("https://example.com/downloads"),
+        preloadedSite: {
+          locale: "zh-CN",
+          publicSettings: { "downloads.settings": { showPublicPage: true } },
+        },
+      } as never,
+      { page: "1" },
+    );
+    expect(pageRes?.data).toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: PUBLIC_PAGE_SIZE,
+      relatedBySlug: {},
+    });
+
+    expect(ddlOrPragmaSqls).toHaveLength(0);
+  });
+
+  test("admin mutations return 503 with X-Rin-Degraded and skipD1Bookmark on D1 write quota error", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(
+      `CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);`,
+    );
+    const existing = await createDownload(db, {
+      title: "Quota Test Item",
+      mirrors: [{ label: "Direct", url: "https://example.com/q.zip" }],
+    });
+
+    const writeErr = new Error("D1_ERROR: daily row write limit exceeded");
+    const quotaDb = {
+      prepare(sql: string) {
+        const inner = db.prepare(sql);
+        const isWrite = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
+        const wrap = (stmt: RinD1PreparedStatement): RinD1PreparedStatement =>
+          ({
+            _raw: stmt,
+            bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+            first: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.first();
+            },
+            all: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.all();
+            },
+            run: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.run();
+            },
+          }) as unknown as RinD1PreparedStatement;
+        return wrap(inner);
+      },
+      batch: async () => {
+        throw writeErr;
+      },
+    } as unknown as RinD1Database;
+
+    const wrapper = new Router<ServerEnv>();
+    wrapper.use("*", async (c, next) => {
+      c.set("user", { id: 1, role: "admin" } as never);
+      c.set("rawDb", quotaDb as never);
+      await next();
+    });
+    wrapper.route(
+      "/",
+      createDownloadsAdminRoutes(() => quotaDb),
+    );
+    wrapper.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 400);
+      }
+      throw err;
+    });
+
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const requests = [
+        new Request("https://example.com/settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ showPublicPage: true }),
+        }),
+        new Request("https://example.com/", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            title: "New Item",
+            mirrors: [{ label: "Direct", url: "https://example.com/new.zip" }],
+          }),
+        }),
+        new Request(`https://example.com/${existing.id}`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version: "v2.0" }),
+        }),
+        new Request(`https://example.com/${existing.id}/toggle-status`, { method: "POST" }),
+        new Request(`https://example.com/${existing.id}`, { method: "DELETE" }),
+      ];
+
+      for (const req of requests) {
+        const res = await wrapper.fetch(req, { DB: quotaDb } as never, undefined);
+        expect(res.status, `${req.method} ${req.url}`).toBe(503);
+        expect(res.headers.get("X-Rin-Degraded")).toBe("d1-write-quota");
+        expect(res.headers.get("X-Rin-Skip-D1-Bookmark")).toBe("1");
+        const body = (await res.json()) as { error: { code: string } };
+        expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+      }
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });

@@ -173,6 +173,17 @@ async function copyShortcode(): Promise<void> {
     border-color: var(--rin-accent);
     color: var(--rin-accent);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--rin-accent);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-shortcode-btn {
+    transition: none;
+  }
 }
 
 .dl-shortcode-code {
