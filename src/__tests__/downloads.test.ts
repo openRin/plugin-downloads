@@ -33,6 +33,7 @@ import {
 } from "../lib/types.ts";
 import { DOWNLOADS_MIGRATIONS, ensureDownloadsTables } from "../migrations.ts";
 import { DOWNLOADS_MCP_TOOLS } from "../server/mcp-tools.ts";
+import { findRelatedEntriesForDownloads } from "../server/related-entries.ts";
 import {
   createDownload,
   deleteDownload,
@@ -582,8 +583,10 @@ describe("SSR plugin & island helpers", () => {
   test("renders entry:after-prose via extendPageBatch and /downloads directory with mirrorPaths", async () => {
     const { db, raw } = createSqliteD1();
     await ensureDownloadsTables(db);
-    raw.exec(`CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE);`);
-    raw.exec(`INSERT INTO entries (id, slug) VALUES (7, 'hello-downloads');`);
+    raw.exec(
+      `CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, password_hash TEXT);`,
+    );
+    raw.exec(`INSERT INTO entries (id, slug, password_hash) VALUES (7, 'hello-downloads', NULL);`);
 
     const targeted = await createDownload(db, {
       title: "Starter Archive",
@@ -1077,14 +1080,14 @@ describe("downloads security regressions", () => {
     raw.exec(`
       CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
       INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES ('downloads.settings', '{"showPublicPage":true}', 1, '2026-12-21T00:00:00.000Z');
-      CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, type TEXT NOT NULL, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, type TEXT NOT NULL, status TEXT NOT NULL, listed INTEGER NOT NULL DEFAULT 1, password_hash TEXT, published_at TEXT, created_at TEXT NOT NULL);
       CREATE TABLE entry_translations (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL, locale TEXT NOT NULL, title TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE entry_embeds (entry_id INTEGER NOT NULL, embed_type TEXT NOT NULL, embed_key TEXT NOT NULL, PRIMARY KEY (entry_id, embed_type, embed_key));
       INSERT INTO entries VALUES
-        (1, 'guide-post', 'post', 'published', '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
-        (2, 'about-page', 'page', 'published', '2026-06-16T00:00:00.000Z', '2026-06-16T00:00:00.000Z'),
-        (3, 'draft-post', 'post', 'draft', '2026-06-17T00:00:00.000Z', '2026-06-17T00:00:00.000Z'),
-        (4, 'future-post', 'post', 'published', '2099-01-01T00:00:00.000Z', '2026-06-17T00:00:00.000Z');
+        (1, 'guide-post', 'post', 'published', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (2, 'about-page', 'page', 'published', 1, NULL, '2026-06-16T00:00:00.000Z', '2026-06-16T00:00:00.000Z'),
+        (3, 'draft-post', 'post', 'draft', 1, NULL, '2026-06-17T00:00:00.000Z', '2026-06-17T00:00:00.000Z'),
+        (4, 'future-post', 'post', 'published', 1, NULL, '2099-01-01T00:00:00.000Z', '2026-06-17T00:00:00.000Z');
       INSERT INTO entry_translations VALUES
         (1, 1, 'zh-CN', '使用指南', 0),
         (2, 1, 'en', 'User Guide', 1),
@@ -1666,5 +1669,183 @@ describe("downloads security regressions", () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+
+  test("extendPageBatch and entry:after-prose block downloads on password-protected entries", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE entries (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, password_hash TEXT);
+      INSERT INTO entries (id, slug, password_hash) VALUES
+        (1, 'public-entry', NULL),
+        (2, 'locked-entry', 'pbkdf2$sha256$secret-hash');
+    `);
+
+    const publicDownload = await createDownload(db, {
+      slug: "pub-dl",
+      title: "Public Asset",
+      entrySlug: "public-entry",
+      extractCode: "pub1",
+      mirrors: [{ label: "Direct", url: "https://example.com/public.zip" }],
+    });
+    const lockedDownload = await createDownload(db, {
+      slug: "locked-dl",
+      title: "Confidential Asset",
+      entrySlug: "locked-entry",
+      extractCode: "sec9",
+      mirrors: [{ label: "Secret Mirror", url: "https://example.com/secret.zip" }],
+    });
+
+    const slots = new Map<string, (ctx: Record<string, unknown>) => unknown>();
+    let batchContributor:
+      | ((args: { db: RinD1Database; params: Record<string, unknown> }) => {
+          statements: RinD1PreparedStatement[];
+          parse: (results: Array<{ results?: unknown[] }>, state: Record<string, unknown>) => void;
+        } | null)
+      | null = null;
+
+    downloadsSsrPlugin.apply(
+      {
+        require() {
+          return {
+            addNavItem: () => () => {},
+            addProseEmbed: () => () => {},
+            extendPageBatch: (_target: string, fn: typeof batchContributor) => {
+              batchContributor = fn;
+              return () => {};
+            },
+            addSlot: (name: string, fn: (ctx: Record<string, unknown>) => unknown) => {
+              slots.set(name, fn);
+              return () => {};
+            },
+            addPage: () => () => {},
+          };
+        },
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+
+    const runBatchForSlug = async (slug: string) => {
+      const contrib = batchContributor!({
+        db,
+        params: {
+          subQuery: "(SELECT id FROM entries WHERE slug = ? LIMIT 1)",
+          bindArgs: [slug],
+        },
+      });
+      const results = await db.batch(contrib!.statements);
+      const state: Record<string, unknown> = {};
+      contrib!.parse(results as Array<{ results?: unknown[] }>, state);
+      return (state.extras as Record<string, unknown[]>)[DOWNLOADS_EXTRAS_KEY];
+    };
+
+    expect(await runBatchForSlug("public-entry")).toHaveLength(1);
+    expect(await runBatchForSlug("locked-entry")).toHaveLength(0);
+
+    const afterProse = slots.get("entry:after-prose")!;
+    // Defense in depth: even if extras were pre-populated, entry:after-prose must return null when isProtected is true.
+    const protectedNode = afterProse({
+      mode: "entry",
+      site: { locale: "en" },
+      model: {
+        entry: { slug: "locked-entry", isProtected: true },
+        extras: { [DOWNLOADS_EXTRAS_KEY]: [lockedDownload] },
+      },
+      renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+    });
+    expect(protectedNode).toBeNull();
+
+    // Unprotected entry renders normally.
+    const publicNode = afterProse({
+      mode: "entry",
+      site: { locale: "en" },
+      model: {
+        entry: { slug: "public-entry", isProtected: false },
+        extras: { [DOWNLOADS_EXTRAS_KEY]: [publicDownload] },
+      },
+      renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+    });
+    const publicHtml = renderNode(publicNode as never);
+    expect(publicHtml).toContain("Public Asset");
+    expect(publicHtml).toContain("https://example.com/public.zip");
+  });
+
+  test("findRelatedEntriesForDownloads excludes unlisted and password-protected entries on both embed and legacy lookups", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE entries (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        listed INTEGER NOT NULL DEFAULT 1,
+        password_hash TEXT,
+        published_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE entry_translations (
+        id INTEGER PRIMARY KEY,
+        entry_id INTEGER NOT NULL,
+        locale TEXT NOT NULL,
+        title TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE entry_embeds (
+        entry_id INTEGER NOT NULL,
+        embed_type TEXT NOT NULL,
+        embed_key TEXT NOT NULL,
+        PRIMARY KEY (entry_id, embed_type, embed_key)
+      );
+      INSERT INTO entries VALUES
+        (1, 'embed-public', 'post', 'published', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (2, 'embed-unlisted', 'post', 'published', 0, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (3, 'embed-protected', 'post', 'published', 1, 'hash-123', '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (4, 'legacy-public', 'post', 'published', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (5, 'legacy-unlisted', 'post', 'published', 0, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (6, 'legacy-protected', 'post', 'published', 1, 'hash-456', '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z');
+      INSERT INTO entry_translations VALUES
+        (1, 1, 'en', 'Embed Public Title', 0),
+        (2, 2, 'en', 'Embed Unlisted Secret', 0),
+        (3, 3, 'en', 'Embed Protected Secret', 0),
+        (4, 4, 'en', 'Legacy Public Title', 0),
+        (5, 5, 'en', 'Legacy Unlisted Secret', 0),
+        (6, 6, 'en', 'Legacy Protected Secret', 0);
+      INSERT INTO entry_embeds VALUES
+        (1, 'download', 'dl-embed'),
+        (2, 'download', 'dl-embed'),
+        (3, 'download', 'dl-embed');
+    `);
+
+    const related = await findRelatedEntriesForDownloads(
+      db,
+      [
+        { slug: "dl-embed", entrySlug: null },
+        { slug: "dl-legacy-pub", entrySlug: "legacy-public" },
+        { slug: "dl-legacy-unlisted", entrySlug: "legacy-unlisted" },
+        { slug: "dl-legacy-protected", entrySlug: "legacy-protected" },
+      ],
+      { locale: "en", defaultLocale: "en" },
+    );
+
+    expect(related["dl-embed"]).toEqual([
+      {
+        entryId: 1,
+        slug: "embed-public",
+        title: "Embed Public Title",
+        href: "/posts/embed-public",
+      },
+    ]);
+    expect(related["dl-legacy-pub"]).toEqual([
+      {
+        entryId: 4,
+        slug: "legacy-public",
+        title: "Legacy Public Title",
+        href: "/posts/legacy-public",
+      },
+    ]);
+    expect(related["dl-legacy-unlisted"]).toBeUndefined();
+    expect(related["dl-legacy-protected"]).toBeUndefined();
   });
 });

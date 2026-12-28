@@ -23,12 +23,16 @@ import {
   PUBLIC_PAGE_SIZE,
 } from "./lib/types.ts";
 import { catchMissingDownloadsSchema } from "./migrations.ts";
-import { findRelatedEntriesForDownloads } from "./server/related-entries.ts";
+import {
+  findRelatedEntriesForDownloads,
+  readPermalinkFormatFromSite,
+} from "./server/related-entries.ts";
 import {
   countPublicDownloads,
   type DownloadRow,
   getActiveDownloadsBySlugs,
   listDownloads,
+  SELECT_COLUMNS,
   toDownloadDto,
 } from "./server/repository.ts";
 import { readDownloadsSettings, readDownloadsSettingsFromSiteHint } from "./server/settings.ts";
@@ -36,25 +40,6 @@ import { renderDownloadCard } from "./ssr/download-card.tsx";
 import { type DownloadsPageData, renderDownloadsDirectory } from "./ssr/downloads-view.tsx";
 
 registerDownloadsPublicI18n();
-
-function readPermalinkFormatFromSite(
-  siteLike: Record<string, unknown> | undefined,
-): string | undefined {
-  const pub = siteLike?.publicSettings;
-  if (!pub || typeof pub !== "object") return undefined;
-  const raw = (pub as Record<string, unknown>)["entries.config"];
-  let obj: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      obj = JSON.parse(raw) as unknown;
-    } catch {
-      return undefined;
-    }
-  }
-  if (!obj || typeof obj !== "object") return undefined;
-  const fmt = (obj as Record<string, unknown>).postPermalinkFormat;
-  return typeof fmt === "string" && fmt.trim() ? fmt.trim() : undefined;
-}
 
 export interface MirrorPathsContext {
   readonly db: RinD1Database;
@@ -159,10 +144,17 @@ export const downloadsSsrPlugin = defineSsrPlugin({
           statements: [
             db
               .prepare(
-                `SELECT id, slug, entry_slug, title, version, file_size, license, extract_code, note, mirrors_json, download_count, status, sort_order, created_at, updated_at
+                // Exclude password-protected entries at SQL time so locked entries never preload downloads.
+                `SELECT ${SELECT_COLUMNS}
                  FROM download_resources
                  WHERE status = 'active'
-                   AND entry_slug = (SELECT e.slug FROM entries e WHERE e.id = ${subQuery} LIMIT 1)
+                   AND entry_slug = (
+                     SELECT e.slug
+                     FROM entries e
+                     WHERE e.id = ${subQuery}
+                       AND e.password_hash IS NULL
+                     LIMIT 1
+                   )
                  ORDER BY sort_order ASC, created_at DESC, id DESC`,
               )
               .bind(...bindArgs),
@@ -186,6 +178,12 @@ export const downloadsSsrPlugin = defineSsrPlugin({
         "entry:after-prose",
         ({ mode, site, model, renderIsland }) => {
           if (mode !== "entry") return null;
+          const entry =
+            model.entry && typeof model.entry === "object"
+              ? (model.entry as Record<string, unknown>)
+              : undefined;
+          // Defense in depth: never render download cards or extract codes on protected entries.
+          if (entry?.isProtected) return null;
           const extras =
             model.extras && typeof model.extras === "object"
               ? (model.extras as Record<string, unknown>)
