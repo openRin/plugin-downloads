@@ -1,4 +1,5 @@
 import type { McpToolDefinition } from "@openrin/plugin-kernel/server";
+import { isD1ReadOnlyOrQuotaError } from "@openrin/server/errors";
 import { DOWNLOAD_PROVIDERS, isDownloadProvider } from "../lib/providers.ts";
 import {
   ADMIN_PAGE_SIZE,
@@ -10,7 +11,7 @@ import {
   MAX_MIRRORS,
   normalizeSlug,
 } from "../lib/types.ts";
-import { ensureDownloadsTables, withDownloadsSchema } from "../migrations.ts";
+import { catchMissingDownloadsSchema, ensureDownloadsTables } from "../migrations.ts";
 import {
   createDownload,
   deleteDownload,
@@ -90,17 +91,21 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
       if (!db) return { data: { error: "Database unavailable" }, isError: true };
       const rawPage = Number(args.page ?? 1);
       const rawSize = Number(args.pageSize ?? ADMIN_PAGE_SIZE);
-      const result = await withDownloadsSchema(db, () =>
-        listDownloads(db, {
-          page: Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1,
-          pageSize:
-            Number.isFinite(rawSize) && rawSize > 0
-              ? Math.min(50, Math.floor(rawSize))
-              : ADMIN_PAGE_SIZE,
-          status: parseStatusArg(args.status),
-          entrySlug: typeof args.entrySlug === "string" ? args.entrySlug.trim() || null : null,
-          query: typeof args.q === "string" ? args.q : undefined,
-        }),
+      const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+      const pageSize =
+        Number.isFinite(rawSize) && rawSize > 0
+          ? Math.min(50, Math.floor(rawSize))
+          : ADMIN_PAGE_SIZE;
+      const result = await catchMissingDownloadsSchema(
+        () =>
+          listDownloads(db, {
+            page,
+            pageSize,
+            status: parseStatusArg(args.status),
+            entrySlug: typeof args.entrySlug === "string" ? args.entrySlug.trim() || null : null,
+            query: typeof args.q === "string" ? args.q : undefined,
+          }),
+        () => ({ items: [], total: 0, page, pageSize }),
       );
       return { data: result };
     },
@@ -147,7 +152,17 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
     async execute(args, ctx) {
       const db = ctx.rawDb ?? ctx.db;
       if (!db) return { data: { error: "Database unavailable" }, isError: true };
-      await ensureDownloadsTables(db);
+      try {
+        await ensureDownloadsTables(db);
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return {
+            data: { error: "Database write unavailable (read-only or quota exceeded)" },
+            isError: true,
+          };
+        }
+        throw err;
+      }
 
       const rawId = args.id !== undefined ? Number(args.id) : undefined;
       const slugArg = typeof args.slug === "string" ? normalizeSlug(args.slug) : undefined;
@@ -173,60 +188,70 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
           ? Number(args.sortOrder)
           : undefined;
 
-      if (targetId !== undefined) {
-        const existingBefore = await getDownloadById(db, targetId);
-        if (!existingBefore) {
-          return { data: { error: "Download resource not found" }, isError: true };
+      try {
+        if (targetId !== undefined) {
+          const existingBefore = await getDownloadById(db, targetId);
+          if (!existingBefore) {
+            return { data: { error: "Download resource not found" }, isError: true };
+          }
+          const updated = await updateDownload(db, targetId, {
+            slug: slugArg || undefined,
+            title: typeof args.title === "string" ? args.title.trim() || undefined : undefined,
+            entrySlug: optionalStr(args.entrySlug),
+            version: optionalStr(args.version),
+            fileSize: optionalStr(args.fileSize),
+            license: optionalStr(args.license),
+            extractCode: optionalStr(args.extractCode),
+            note: optionalStr(args.note),
+            mirrors: mirrorsParsed?.mirrors,
+            status: parseStatusArg(args.status) ?? undefined,
+            sortOrder,
+          });
+          if (!updated) return { data: { error: "Download resource not found" }, isError: true };
+          const cacheScope =
+            updated.slug === existingBefore.slug
+              ? `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`
+              : `${DOWNLOADS_CACHE_SCOPE}|embed:download`;
+          return {
+            data: { item: updated, action: "updated" },
+            mutated: true,
+            cacheScope,
+          };
         }
-        const updated = await updateDownload(db, targetId, {
+
+        const title = typeof args.title === "string" ? args.title.trim() : "";
+        if (!title) return { data: { error: "title is required when creating" }, isError: true };
+        if (!mirrorsParsed) {
+          return { data: { error: "mirrors is required when creating" }, isError: true };
+        }
+
+        const created = await createDownload(db, {
           slug: slugArg || undefined,
-          title: typeof args.title === "string" ? args.title.trim() || undefined : undefined,
+          title,
           entrySlug: optionalStr(args.entrySlug),
           version: optionalStr(args.version),
           fileSize: optionalStr(args.fileSize),
           license: optionalStr(args.license),
           extractCode: optionalStr(args.extractCode),
           note: optionalStr(args.note),
-          mirrors: mirrorsParsed?.mirrors,
-          status: parseStatusArg(args.status) ?? undefined,
-          sortOrder,
+          mirrors: mirrorsParsed.mirrors,
+          status: parseStatusArg(args.status) ?? "active",
+          sortOrder: sortOrder ?? 0,
         });
-        if (!updated) return { data: { error: "Download resource not found" }, isError: true };
-        const cacheScope =
-          updated.slug === existingBefore.slug
-            ? `${DOWNLOADS_CACHE_SCOPE}|embed:download:${updated.slug}`
-            : `${DOWNLOADS_CACHE_SCOPE}|embed:download`;
         return {
-          data: { item: updated, action: "updated" },
+          data: { item: created, action: "created" },
           mutated: true,
-          cacheScope,
+          cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${created.slug}`,
         };
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return {
+            data: { error: "Database write unavailable (read-only or quota exceeded)" },
+            isError: true,
+          };
+        }
+        throw err;
       }
-
-      const title = typeof args.title === "string" ? args.title.trim() : "";
-      if (!title) return { data: { error: "title is required when creating" }, isError: true };
-      if (!mirrorsParsed) {
-        return { data: { error: "mirrors is required when creating" }, isError: true };
-      }
-
-      const created = await createDownload(db, {
-        slug: slugArg || undefined,
-        title,
-        entrySlug: optionalStr(args.entrySlug),
-        version: optionalStr(args.version),
-        fileSize: optionalStr(args.fileSize),
-        license: optionalStr(args.license),
-        extractCode: optionalStr(args.extractCode),
-        note: optionalStr(args.note),
-        mirrors: mirrorsParsed.mirrors,
-        status: parseStatusArg(args.status) ?? "active",
-        sortOrder: sortOrder ?? 0,
-      });
-      return {
-        data: { item: created, action: "created" },
-        mutated: true,
-        cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${created.slug}`,
-      };
     },
   },
   {
@@ -244,18 +269,28 @@ export const DOWNLOADS_MCP_TOOLS: readonly McpToolDefinition[] = [
     async execute(args, ctx) {
       const db = ctx.rawDb ?? ctx.db;
       if (!db) return { data: { error: "Database unavailable" }, isError: true };
-      await ensureDownloadsTables(db);
       const id = Number(args.id);
       if (!Number.isInteger(id) || id <= 0) {
         return { data: { error: "Invalid resource ID" }, isError: true };
       }
-      const deletedSlug = await deleteDownload(db, id);
-      if (!deletedSlug) return { data: { error: "Download resource not found" }, isError: true };
-      return {
-        data: { ok: true, id },
-        mutated: true,
-        cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${deletedSlug}`,
-      };
+      try {
+        await ensureDownloadsTables(db);
+        const deletedSlug = await deleteDownload(db, id);
+        if (!deletedSlug) return { data: { error: "Download resource not found" }, isError: true };
+        return {
+          data: { ok: true, id },
+          mutated: true,
+          cacheScope: `${DOWNLOADS_CACHE_SCOPE}|embed:download:${deletedSlug}`,
+        };
+      } catch (err) {
+        if (isD1ReadOnlyOrQuotaError(err)) {
+          return {
+            data: { error: "Database write unavailable (read-only or quota exceeded)" },
+            isError: true,
+          };
+        }
+        throw err;
+      }
     },
   },
 ];

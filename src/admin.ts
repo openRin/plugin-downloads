@@ -8,11 +8,18 @@ const DownloadToolbarButton = defineAsyncComponent(
   () => import("./admin/DownloadToolbarButton.vue"),
 );
 
-const EAGER_MESSAGES: Readonly<Record<string, { nav: string; insertIntoEntry: string }>> = {
-  en: { nav: "Download Panels", insertIntoEntry: "Insert download card" },
-  "zh-CN": { nav: "资源下载面板", insertIntoEntry: "插入下载卡片" },
-  "zh-TW": { nav: "資源下載面板", insertIntoEntry: "插入下載卡片" },
-  ja: { nav: "ダウンロードパネル", insertIntoEntry: "ダウンロードカードを挿入" },
+const NAV_LABELS: Readonly<Record<string, string>> = {
+  en: "Download Panels",
+  "zh-CN": "资源下载面板",
+  "zh-TW": "資源下載面板",
+  ja: "ダウンロードパネル",
+};
+
+const INSERT_LABELS: Readonly<Record<string, string>> = {
+  en: "Insert download card",
+  "zh-CN": "插入下载卡片",
+  "zh-TW": "插入下載卡片",
+  ja: "ダウンロードカードを挿入",
 };
 
 export const downloadsAdminPlugin = defineAdminPlugin({
@@ -20,8 +27,12 @@ export const downloadsAdminPlugin = defineAdminPlugin({
   inject: ["admin"],
   apply(ctx) {
     const admin = ctx.require("admin");
-    for (const [locale, messages] of Object.entries(EAGER_MESSAGES)) {
-      ctx.onDispose(admin.addMessages(locale, { downloads: messages }));
+    for (const [locale, label] of Object.entries(NAV_LABELS)) {
+      ctx.onDispose(
+        admin.addMessages(locale, {
+          downloads: { nav: label, insertIntoEntry: INSERT_LABELS[locale] ?? label },
+        }),
+      );
     }
     ctx.onDispose(
       admin.addSlot("editor:toolbar", {
