@@ -1285,8 +1285,10 @@ describe("downloads security regressions", () => {
     }
   });
 
-  test("MCP list_downloads runs zero DDL on warm DB and auto-inits on missing table", async () => {
+  test("MCP list_downloads runs zero DDL on warm and cold DB; mutating tools guard D1 quota errors", async () => {
     const listTool = DOWNLOADS_MCP_TOOLS.find((t) => t.name === "list_downloads")!;
+    const upsertTool = DOWNLOADS_MCP_TOOLS.find((t) => t.name === "upsert_download")!;
+    const deleteTool = DOWNLOADS_MCP_TOOLS.find((t) => t.name === "delete_download")!;
 
     const spyOnDb = (baseDb: RinD1Database) => {
       const ddlSqls: string[] = [];
@@ -1338,17 +1340,49 @@ describe("downloads security regressions", () => {
     expect((warmRes.data as { items: Array<{ slug: string }> }).items[0]?.slug).toBe("warm-item");
     expect(warm.ddlSqls).toHaveLength(0);
 
-    // Cold DB: missing table triggers lazy schema init via withDownloadsSchema and succeeds.
+    // Cold DB: missing table returns empty page without running any CREATE TABLE / DDL.
     const cold = spyOnDb(createSqliteD1().db);
-    const coldRes = await listTool.execute({}, { rawDb: cold.db } as never);
+    const coldRes = await listTool.execute({ page: 2, pageSize: 15 }, { rawDb: cold.db } as never);
     expect(coldRes.isError).toBeUndefined();
-    expect((coldRes.data as { items: unknown[]; total: number }).total).toBe(0);
-    expect(cold.ddlSqls.length).toBeGreaterThan(0);
+    expect(coldRes.data).toEqual({ items: [], total: 0, page: 2, pageSize: 15 });
+    expect(cold.ddlSqls).toHaveLength(0);
 
-    const coldDdlCountAfterInit = cold.ddlSqls.length;
+    // Repeated call on the same cold DB still runs zero DDL.
     const coldRes2 = await listTool.execute({}, { rawDb: cold.db } as never);
     expect(coldRes2.isError).toBeUndefined();
-    expect(cold.ddlSqls.length).toBe(coldDdlCountAfterInit);
+    expect(coldRes2.data).toEqual({ items: [], total: 0, page: 1, pageSize: 20 });
+    expect(cold.ddlSqls).toHaveLength(0);
+
+    // Mutating MCP tools handle D1 read-only/quota errors gracefully instead of throwing.
+    const quotaDb = {
+      prepare: () => ({
+        bind: function () {
+          return this;
+        },
+        first: async () => {
+          throw new Error("D1_ERROR: daily row write limit exceeded");
+        },
+        all: async () => {
+          throw new Error("D1_ERROR: daily row write limit exceeded");
+        },
+        run: async () => {
+          throw new Error("D1_ERROR: daily row write limit exceeded");
+        },
+      }),
+      batch: async () => {
+        throw new Error("D1_ERROR: daily row write limit exceeded");
+      },
+    } as unknown as RinD1Database;
+    const upsertQuotaRes = await upsertTool.execute(
+      {
+        title: "Quota Test",
+        mirrors: [{ label: "Direct", url: "https://example.com/a.zip" }],
+      },
+      { rawDb: quotaDb } as never,
+    );
+    expect(upsertQuotaRes.isError).toBe(true);
+    const deleteQuotaRes = await deleteTool.execute({ id: 1 }, { rawDb: quotaDb } as never);
+    expect(deleteQuotaRes.isError).toBe(true);
   });
 
   test("all GET/SSR/embed/mirror paths run zero DDL/PRAGMA on cold missing-schema DB", async () => {
