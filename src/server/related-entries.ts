@@ -5,6 +5,28 @@ import type { DownloadResourceDTO, RelatedEntryLink } from "../lib/types.ts";
 
 const MAX_RELATED_PER_DOWNLOAD = 5;
 const DEFAULT_PERMALINK_FORMAT = "/posts/:slug";
+// Only surface published, publicly listed, and non-password-protected entries on /downloads.
+const PUBLIC_ENTRY_VISIBILITY_SQL =
+  "e.status = 'published' AND e.listed = 1 AND e.password_hash IS NULL AND (e.published_at IS NULL OR e.published_at <= ?)";
+
+export function readPermalinkFormatFromSite(
+  siteLike: Record<string, unknown> | undefined,
+): string | undefined {
+  const pub = siteLike?.publicSettings;
+  if (!pub || typeof pub !== "object") return undefined;
+  const raw = (pub as Record<string, unknown>)["entries.config"];
+  let obj: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!obj || typeof obj !== "object") return undefined;
+  const fmt = (obj as Record<string, unknown>).postPermalinkFormat;
+  return typeof fmt === "string" && fmt.trim() ? fmt.trim() : undefined;
+}
 
 interface EntryMetaRow {
   embed_key?: string;
@@ -116,8 +138,7 @@ export async function findRelatedEntriesForDownloads(
            JOIN entries e ON e.id = ee.entry_id
            WHERE ee.embed_type = 'download'
              AND ee.embed_key IN (${placeholders})
-             AND e.status = 'published'
-             AND (e.published_at IS NULL OR e.published_at <= ?)`,
+             AND ${PUBLIC_ENTRY_VISIBILITY_SQL}`,
         )
         .bind(...downloadSlugs, nowIso)
         .all<EntryMetaRow>();
@@ -144,11 +165,10 @@ export async function findRelatedEntriesForDownloads(
     try {
       const res = await db
         .prepare(
-          `SELECT id, slug, type, published_at, created_at
-           FROM entries
-           WHERE slug IN (${placeholders})
-             AND status = 'published'
-             AND (published_at IS NULL OR published_at <= ?)`,
+          `SELECT e.id, e.slug, e.type, e.published_at, e.created_at
+           FROM entries e
+           WHERE e.slug IN (${placeholders})
+             AND ${PUBLIC_ENTRY_VISIBILITY_SQL}`,
         )
         .bind(...entrySlugs, nowIso)
         .all<EntryMetaRow>();
