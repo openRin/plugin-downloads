@@ -6,6 +6,10 @@ import {
   type PaginatedDownloadsResult,
   parseMirrorsJson,
 } from "../lib/types.ts";
+import {
+  buildPublicEntryVisibilityClause,
+  withPublicVisibilityFallback,
+} from "./public-visibility.ts";
 
 export interface DownloadRow {
   id: number;
@@ -55,12 +59,30 @@ export function toDownloadDto(row: DownloadRow): DownloadResourceDTO {
 export async function getDownloadById(
   db: RinD1Database,
   id: number,
+  options?: { publicOnly?: boolean },
 ): Promise<DownloadResourceDTO | null> {
-  const row = await db
-    .prepare(`SELECT ${SELECT_COLUMNS} FROM download_resources WHERE id = ? LIMIT 1`)
-    .bind(id)
-    .first<DownloadRow>();
-  return row ? toDownloadDto(row) : null;
+  if (!options?.publicOnly) {
+    const row = await db
+      .prepare(`SELECT ${SELECT_COLUMNS} FROM download_resources WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<DownloadRow>();
+    return row ? toDownloadDto(row) : null;
+  }
+  const nowIso = new Date().toISOString();
+  return withPublicVisibilityFallback(async (tier) => {
+    const vis = buildPublicEntryVisibilityClause(tier, nowIso);
+    const extraSql = vis.sql ? ` AND ${vis.sql}` : "";
+    const row = await db
+      .prepare(
+        `SELECT ${SELECT_COLUMNS}
+         FROM download_resources
+         WHERE id = ? AND status = 'active'${extraSql}
+         LIMIT 1`,
+      )
+      .bind(id, ...vis.binds)
+      .first<DownloadRow>();
+    return row ? toDownloadDto(row) : null;
+  });
 }
 
 export async function getDownloadBySlug(
@@ -110,60 +132,80 @@ export async function listDownloads(
 ): Promise<PaginatedDownloadsResult> {
   const pageSize = Math.max(1, Math.min(50, Math.floor(params.pageSize)));
   const requestedPage = Math.max(1, Math.floor(params.page));
-  const where: string[] = [];
-  const binds: (string | number)[] = [];
+  const baseWhere: string[] = [];
+  const baseBinds: (string | number)[] = [];
 
   if (params.publicOnly) {
-    where.push("status = 'active'");
+    baseWhere.push("status = 'active'");
   } else if (params.status) {
-    where.push("status = ?");
-    binds.push(params.status);
+    baseWhere.push("status = ?");
+    baseBinds.push(params.status);
   }
   if (params.entrySlug) {
-    where.push("entry_slug = ?");
-    binds.push(params.entrySlug);
+    baseWhere.push("entry_slug = ?");
+    baseBinds.push(params.entrySlug);
   }
   if (params.query?.trim()) {
-    where.push(
+    baseWhere.push(
       "(title LIKE ? OR slug LIKE ? OR COALESCE(entry_slug, '') LIKE ? OR COALESCE(version, '') LIKE ?)",
     );
     const pattern = `%${params.query.trim()}%`;
-    binds.push(pattern, pattern, pattern, pattern);
+    baseBinds.push(pattern, pattern, pattern, pattern);
   }
 
-  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-  const countRow = await db
-    .prepare(`SELECT COUNT(*) AS cnt FROM download_resources ${whereSql}`)
-    .bind(...binds)
-    .first<{ cnt: number }>();
-  const total = Number(countRow?.cnt ?? 0);
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const page = Math.min(requestedPage, totalPages);
-  const offset = (page - 1) * pageSize;
+  const runQuery = async (where: readonly string[], binds: readonly (string | number)[]) => {
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const countRow = await db
+      .prepare(`SELECT COUNT(*) AS cnt FROM download_resources ${whereSql}`)
+      .bind(...binds)
+      .first<{ cnt: number }>();
+    const total = Number(countRow?.cnt ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * pageSize;
 
-  const rowsRes = await db
-    .prepare(
-      `SELECT ${SELECT_COLUMNS}
-       FROM download_resources ${whereSql}
-       ORDER BY sort_order ASC, created_at DESC, id DESC
-       LIMIT ? OFFSET ?`,
-    )
-    .bind(...binds, pageSize, offset)
-    .all<DownloadRow>();
+    const rowsRes = await db
+      .prepare(
+        `SELECT ${SELECT_COLUMNS}
+         FROM download_resources ${whereSql}
+         ORDER BY sort_order ASC, created_at DESC, id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(...binds, pageSize, offset)
+      .all<DownloadRow>();
 
-  return {
-    items: (rowsRes.results ?? []).map(toDownloadDto),
-    total,
-    page,
-    pageSize,
+    return {
+      items: (rowsRes.results ?? []).map(toDownloadDto),
+      total,
+      page,
+      pageSize,
+    };
   };
+
+  if (!params.publicOnly) {
+    return runQuery(baseWhere, baseBinds);
+  }
+
+  const nowIso = new Date().toISOString();
+  return withPublicVisibilityFallback(async (tier) => {
+    const vis = buildPublicEntryVisibilityClause(tier, nowIso);
+    const where = vis.sql ? [...baseWhere, vis.sql] : baseWhere;
+    const binds = vis.binds.length > 0 ? [...baseBinds, ...vis.binds] : baseBinds;
+    return runQuery(where, binds);
+  });
 }
 
 export async function countPublicDownloads(db: RinD1Database): Promise<number> {
-  const row = await db
-    .prepare("SELECT COUNT(*) AS cnt FROM download_resources WHERE status = 'active'")
-    .first<{ cnt: number }>();
-  return Number(row?.cnt ?? 0);
+  const nowIso = new Date().toISOString();
+  return withPublicVisibilityFallback(async (tier) => {
+    const vis = buildPublicEntryVisibilityClause(tier, nowIso);
+    const extraSql = vis.sql ? ` AND ${vis.sql}` : "";
+    const row = await db
+      .prepare(`SELECT COUNT(*) AS cnt FROM download_resources WHERE status = 'active'${extraSql}`)
+      .bind(...vis.binds)
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  });
 }
 
 export async function getDownloadStatsByIds(
@@ -172,37 +214,47 @@ export async function getDownloadStatsByIds(
 ): Promise<DownloadStatsDTO[]> {
   if (ids.length === 0) return [];
   const placeholders = ids.map(() => "?").join(", ");
-  const res = await db
-    .prepare(
-      `SELECT id, download_count FROM download_resources
-       WHERE status = 'active' AND id IN (${placeholders})`,
-    )
-    .bind(...ids)
-    .all<{ id: number; download_count: number }>();
-  return (res.results ?? []).map((row) => ({
-    id: Number(row.id),
-    downloadCount: Math.max(0, Number(row.download_count ?? 0)),
-  }));
+  const nowIso = new Date().toISOString();
+  return withPublicVisibilityFallback(async (tier) => {
+    const vis = buildPublicEntryVisibilityClause(tier, nowIso);
+    const extraSql = vis.sql ? ` AND ${vis.sql}` : "";
+    const res = await db
+      .prepare(
+        `SELECT id, download_count FROM download_resources
+         WHERE status = 'active' AND id IN (${placeholders})${extraSql}`,
+      )
+      .bind(...ids, ...vis.binds)
+      .all<{ id: number; download_count: number }>();
+    return (res.results ?? []).map((row) => ({
+      id: Number(row.id),
+      downloadCount: Math.max(0, Number(row.download_count ?? 0)),
+    }));
+  });
 }
 
 export async function incrementDownloadCount(
   db: RinD1Database,
   id: number,
 ): Promise<DownloadStatsDTO | null> {
-  const row = await db
-    .prepare(
-      `UPDATE download_resources
-       SET download_count = download_count + 1
-       WHERE id = ? AND status = 'active'
-       RETURNING id, download_count`,
-    )
-    .bind(id)
-    .first<{ id: number; download_count: number }>();
-  if (!row) return null;
-  return {
-    id: Number(row.id),
-    downloadCount: Math.max(0, Number(row.download_count ?? 0)),
-  };
+  const nowIso = new Date().toISOString();
+  return withPublicVisibilityFallback(async (tier) => {
+    const vis = buildPublicEntryVisibilityClause(tier, nowIso);
+    const extraSql = vis.sql ? ` AND ${vis.sql}` : "";
+    const row = await db
+      .prepare(
+        `UPDATE download_resources
+         SET download_count = download_count + 1
+         WHERE id = ? AND status = 'active'${extraSql}
+         RETURNING id, download_count`,
+      )
+      .bind(id, ...vis.binds)
+      .first<{ id: number; download_count: number }>();
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      downloadCount: Math.max(0, Number(row.download_count ?? 0)),
+    };
+  });
 }
 
 export {

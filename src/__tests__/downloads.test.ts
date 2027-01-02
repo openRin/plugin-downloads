@@ -1882,4 +1882,418 @@ describe("downloads security regressions", () => {
     expect(related["dl-legacy-unlisted"]).toBeUndefined();
     expect(related["dl-legacy-protected"]).toBeUndefined();
   });
+
+  test("public endpoints, SSR directory, and mirrorPaths isolate protected, unlisted, draft, and scheduled downloads", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE site_settings (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, is_public INTEGER DEFAULT 0 NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO site_settings (key, value_json, is_public, updated_at) VALUES ('downloads.settings', '{"showPublicPage":true}', 1, '2026-12-21T00:00:00.000Z');
+      CREATE TABLE entries (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        listed INTEGER NOT NULL DEFAULT 1,
+        password_hash TEXT,
+        published_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE entry_translations (
+        id INTEGER PRIMARY KEY,
+        entry_id INTEGER NOT NULL,
+        locale TEXT NOT NULL,
+        title TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE entry_embeds (
+        entry_id INTEGER NOT NULL,
+        embed_type TEXT NOT NULL,
+        embed_key TEXT NOT NULL,
+        PRIMARY KEY (entry_id, embed_type, embed_key)
+      );
+      INSERT INTO entries VALUES
+        (1, 'pub-entry', 'post', 'published', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (2, 'locked-entry', 'post', 'published', 1, 'pbkdf2$secret', '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (3, 'unlisted-entry', 'post', 'published', 0, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (4, 'draft-entry', 'post', 'draft', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (5, 'scheduled-entry', 'post', 'published', 1, NULL, '2099-01-01T00:00:00.000Z', '2026-06-15T00:00:00.000Z');
+      INSERT INTO entry_translations VALUES
+        (1, 1, 'en', 'Public Entry', 0),
+        (2, 2, 'en', 'Locked Entry', 0),
+        (3, 3, 'en', 'Unlisted Entry', 0),
+        (4, 4, 'en', 'Draft Entry', 0),
+        (5, 5, 'en', 'Scheduled Entry', 0);
+    `);
+
+    const mirror = [{ label: "Direct", url: "https://example.com/file.zip" }];
+    const standaloneDl = await createDownload(db, {
+      slug: "standalone-dl",
+      title: "Standalone Public",
+      mirrors: mirror,
+    });
+    const publicSlugDl = await createDownload(db, {
+      slug: "pub-slug-dl",
+      entrySlug: "pub-entry",
+      title: "Public Entry Download",
+      mirrors: mirror,
+    });
+    const mixedEmbedDl = await createDownload(db, {
+      slug: "mixed-embed-dl",
+      title: "Mixed Embed Public",
+      mirrors: mirror,
+    });
+
+    const restrictedDownloads = [
+      await createDownload(db, {
+        slug: "locked-slug-dl",
+        entrySlug: "locked-entry",
+        title: "Locked Slug Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "unlisted-slug-dl",
+        entrySlug: "unlisted-entry",
+        title: "Unlisted Slug Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "draft-slug-dl",
+        entrySlug: "draft-entry",
+        title: "Draft Slug Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "scheduled-slug-dl",
+        entrySlug: "scheduled-entry",
+        title: "Scheduled Slug Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "orphan-slug-dl",
+        entrySlug: "nonexistent-entry",
+        title: "Orphan Slug Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "locked-embed-dl",
+        title: "Locked Embed Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "unlisted-embed-dl",
+        title: "Unlisted Embed Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "draft-embed-dl",
+        title: "Draft Embed Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "scheduled-embed-dl",
+        title: "Scheduled Embed Secret",
+        mirrors: mirror,
+      }),
+      await createDownload(db, {
+        slug: "locked-slug-pub-embed-dl",
+        entrySlug: "locked-entry",
+        title: "Locked Slug With Public Embed Secret",
+        mirrors: mirror,
+      }),
+    ];
+
+    raw.exec(`
+      INSERT INTO entry_embeds VALUES
+        (1, 'download', 'mixed-embed-dl'),
+        (2, 'download', 'mixed-embed-dl'),
+        (2, 'download', 'locked-embed-dl'),
+        (3, 'download', 'unlisted-embed-dl'),
+        (4, 'download', 'draft-embed-dl'),
+        (5, 'download', 'scheduled-embed-dl'),
+        (1, 'download', 'locked-slug-pub-embed-dl');
+    `);
+
+    const publicIds = [standaloneDl.id, publicSlugDl.id, mixedEmbedDl.id];
+    const restrictedIds = restrictedDownloads.map((d) => d.id);
+    const allIds = [...publicIds, ...restrictedIds];
+
+    const publicRouter = createDownloadsPublicRoutes(() => db);
+    publicRouter.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 404);
+      }
+      throw err;
+    });
+
+    // 1. GET /v1/downloads lists only standalone and public-entry downloads
+    const listRes = await publicRouter.fetch(
+      new Request("https://example.com/?pageSize=50"),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      items: Array<{ id: number; slug: string }>;
+      total: number;
+    };
+    expect(listBody.total).toBe(3);
+    expect(listBody.items.map((i) => i.slug).sort()).toEqual([
+      "mixed-embed-dl",
+      "pub-slug-dl",
+      "standalone-dl",
+    ]);
+
+    // 2. GET /v1/downloads?entrySlug=... allows public entry, blocks restricted entries
+    const pubFilterRes = await publicRouter.fetch(
+      new Request("https://example.com/?entrySlug=pub-entry"),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(pubFilterRes.status).toBe(200);
+    expect(((await pubFilterRes.json()) as { total: number }).total).toBe(1);
+
+    for (const slug of [
+      "locked-entry",
+      "unlisted-entry",
+      "draft-entry",
+      "scheduled-entry",
+      "nonexistent-entry",
+    ]) {
+      const res = await publicRouter.fetch(
+        new Request(`https://example.com/?entrySlug=${slug}`),
+        { DB: db } as never,
+        undefined,
+      );
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { items: unknown[]; total: number }).total, slug).toBe(0);
+    }
+
+    // 3. GET /v1/downloads/:id returns 200 for public/standalone and 404 for all restricted
+    for (const id of publicIds) {
+      const res = await publicRouter.fetch(
+        new Request(`https://example.com/${id}`),
+        { DB: db } as never,
+        undefined,
+      );
+      expect(res.status, `public id=${id}`).toBe(200);
+    }
+    for (const dl of restrictedDownloads) {
+      const res = await publicRouter.fetch(
+        new Request(`https://example.com/${dl.id}`),
+        { DB: db } as never,
+        undefined,
+      );
+      expect(res.status, `restricted slug=${dl.slug}`).toBe(404);
+    }
+
+    // 4. GET /v1/downloads/stats excludes restricted IDs
+    const statsRes = await publicRouter.fetch(
+      new Request(`https://example.com/stats?ids=${allIds.join(",")}`),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(statsRes.status).toBe(200);
+    const statsBody = (await statsRes.json()) as { items: Array<{ id: number }> };
+    expect(statsBody.items.map((i) => i.id).sort((a, b) => a - b)).toEqual(
+      [...publicIds].sort((a, b) => a - b),
+    );
+
+    // 5. POST /v1/downloads/:id/hit increments only public/standalone and returns 404 for restricted
+    for (const id of publicIds) {
+      const res = await publicRouter.fetch(
+        new Request(`https://example.com/${id}/hit`, { method: "POST" }),
+        { DB: db } as never,
+        undefined,
+      );
+      expect(res.status, `hit public id=${id}`).toBe(200);
+      expect(((await res.json()) as { downloadCount: number }).downloadCount).toBe(1);
+    }
+    for (const dl of restrictedDownloads) {
+      const res = await publicRouter.fetch(
+        new Request(`https://example.com/${dl.id}/hit`, { method: "POST" }),
+        { DB: db } as never,
+        undefined,
+      );
+      expect(res.status, `hit restricted slug=${dl.slug}`).toBe(404);
+      expect((await getDownloadById(db, dl.id))?.downloadCount).toBe(0);
+    }
+
+    // 5b. Degraded D1 write-quota fallback on POST /:id/hit must still return 404 for restricted IDs
+    const writeErr = new Error("D1_ERROR: daily row write limit exceeded");
+    const quotaDb = {
+      prepare(sql: string) {
+        const inner = db.prepare(sql);
+        const isWrite = /^\s*(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
+        const wrap = (stmt: RinD1PreparedStatement): RinD1PreparedStatement =>
+          ({
+            _raw: stmt,
+            bind: (...args: unknown[]) => wrap(stmt.bind(...args)),
+            first: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.first();
+            },
+            all: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.all();
+            },
+            run: async () => {
+              if (isWrite) throw writeErr;
+              return stmt.run();
+            },
+          }) as unknown as RinD1PreparedStatement;
+        return wrap(inner);
+      },
+      batch: (stmts: Array<{ _raw: RinD1PreparedStatement }>) => db.batch(stmts.map((s) => s._raw)),
+    } as unknown as RinD1Database;
+    const quotaPublicRouter = createDownloadsPublicRoutes(() => quotaDb);
+    quotaPublicRouter.onError((err, c) => {
+      if (err instanceof AppError) {
+        return c.json({ error: { code: err.code, key: err.messageKey } }, err.status as 404);
+      }
+      throw err;
+    });
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const restrictedQuotaHit = await quotaPublicRouter.fetch(
+        new Request(`https://example.com/${restrictedDownloads[0]!.id}/hit`, { method: "POST" }),
+        { DB: quotaDb } as never,
+        undefined,
+      );
+      expect(restrictedQuotaHit.status).toBe(404);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // 6. /downloads SSR page excludes restricted downloads
+    const pages = new Map<string, MirrorableSsrPageDefinition<unknown>>();
+    downloadsSsrPlugin.apply(
+      {
+        require() {
+          return {
+            addNavItem: () => () => {},
+            addProseEmbed: () => () => {},
+            extendPageBatch: () => () => {},
+            addSlot: () => () => {},
+            addPage: (def: SsrPageDefinition<unknown>) => {
+              pages.set(def.id, def as MirrorableSsrPageDefinition<unknown>);
+              return () => {};
+            },
+          };
+        },
+        onDispose: () => {},
+      } as never,
+      {} as never,
+    );
+    const dirPage = pages.get("downloads")!;
+    const loaded = await dirPage.load(
+      {
+        db,
+        url: new URL("https://example.com/downloads"),
+        preloadedSite: {
+          locale: "en",
+          defaultLocale: "en",
+          publicSettings: { "downloads.settings": { showPublicPage: true } },
+        },
+      } as never,
+      { page: "1" },
+    );
+    const ssrHtml = renderNode(
+      dirPage.render({
+        data: loaded!.data,
+        theme: {},
+        site: { locale: "en", defaultLocale: "en" },
+        render: () => null,
+        slots: {},
+        renderIsland: (spec: { name: string }) => jsx("div", { "data-island": spec.name }),
+      } as never) as never,
+    );
+    expect(ssrHtml).toContain("Standalone Public");
+    expect(ssrHtml).toContain("Public Entry Download");
+    expect(ssrHtml).toContain("Mixed Embed Public");
+    for (const dl of restrictedDownloads) {
+      expect(ssrHtml).not.toContain(dl.title);
+    }
+
+    // 7. buildDownloadsMirrorPaths counts only public/standalone downloads (3 + (PUBLIC_PAGE_SIZE - 3) = 1 page, even with 10 restricted downloads)
+    for (let i = 0; i < PUBLIC_PAGE_SIZE - 3; i += 1) {
+      await createDownload(db, {
+        title: `Filler Public ${i + 1}`,
+        mirrors: mirror,
+      });
+    }
+    const mirrorPaths = await buildDownloadsMirrorPaths({
+      db,
+      locales: ["zh-CN", "en"],
+      defaultLocale: "zh-CN",
+    });
+    expect(mirrorPaths).toEqual(["/downloads", "/en/downloads"]);
+
+    // 8. Admin endpoints and unrestricted getDownloadById still see all downloads
+    const adminWrapper = new Router<ServerEnv>();
+    adminWrapper.use("*", async (c, next) => {
+      c.set("user", { id: 1, role: "admin" } as never);
+      c.set("rawDb", db as never);
+      await next();
+    });
+    adminWrapper.route(
+      "/",
+      createDownloadsAdminRoutes(() => db),
+    );
+    const adminList = await adminWrapper.fetch(
+      new Request("https://example.com/?pageSize=50"),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(adminList.status).toBe(200);
+    expect(((await adminList.json()) as { total: number }).total).toBe(
+      PUBLIC_PAGE_SIZE + restrictedDownloads.length,
+    );
+    const adminDetail = await adminWrapper.fetch(
+      new Request(`https://example.com/${restrictedDownloads[0]!.id}`),
+      { DB: db } as never,
+      undefined,
+    );
+    expect(adminDetail.status).toBe(200);
+  });
+
+  test("falls back cleanly when entries exists without entry_embeds", async () => {
+    const { db, raw } = createSqliteD1();
+    await ensureDownloadsTables(db);
+    raw.exec(`
+      CREATE TABLE entries (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        listed INTEGER NOT NULL DEFAULT 1,
+        password_hash TEXT,
+        published_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO entries VALUES
+        (1, 'pub-only', 'post', 'published', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z'),
+        (2, 'draft-only', 'post', 'draft', 1, NULL, '2026-06-15T00:00:00.000Z', '2026-06-15T00:00:00.000Z');
+    `);
+    const mirror = [{ label: "Direct", url: "https://example.com/file.zip" }];
+    const pubDl = await createDownload(db, {
+      slug: "no-embeds-pub",
+      entrySlug: "pub-only",
+      title: "Pub No Embeds",
+      mirrors: mirror,
+    });
+    const draftDl = await createDownload(db, {
+      slug: "no-embeds-draft",
+      entrySlug: "draft-only",
+      title: "Draft No Embeds",
+      mirrors: mirror,
+    });
+
+    const list = await listDownloads(db, { page: 1, pageSize: 20, publicOnly: true });
+    expect(list.items.map((i) => i.slug)).toEqual(["no-embeds-pub"]);
+    expect(await getDownloadById(db, pubDl.id, { publicOnly: true })).not.toBeNull();
+    expect(await getDownloadById(db, draftDl.id, { publicOnly: true })).toBeNull();
+    expect(await incrementDownloadCount(db, draftDl.id)).toBeNull();
+  });
 });

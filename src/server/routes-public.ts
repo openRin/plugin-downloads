@@ -86,10 +86,10 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
     const db = c.get("rawDb") ?? getDb();
     const id = parseDownloadId(c.req.param("id"));
     const item = await catchMissingDownloadsSchema(
-      () => getDownloadById(db, id),
+      () => getDownloadById(db, id, { publicOnly: true }),
       () => null,
     );
-    if (item?.status !== "active") {
+    if (!item) {
       throw new AppError("NOT_FOUND", 404, "downloads.notFound");
     }
     c.header("Cache-Control", "no-store");
@@ -122,10 +122,10 @@ export function createDownloadsPublicRoutes(getDb: () => RinD1Database) {
           err,
         );
         const item = await catchMissingDownloadsSchema(
-          () => getDownloadById(db, id),
+          () => getDownloadById(db, id, { publicOnly: true }),
           () => null,
         );
-        if (item?.status !== "active") {
+        if (!item) {
           throw new AppError("NOT_FOUND", 404, "downloads.notFound");
         }
         c.header("X-Rin-Degraded", "d1-write-quota");

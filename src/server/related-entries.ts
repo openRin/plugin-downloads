@@ -2,12 +2,10 @@ import type { RinD1Database } from "@openrin/contracts";
 import type { SupportedLocale } from "@openrin/contracts/lite";
 import { buildLocalizedPath, normalizeLocaleTag } from "@openrin/i18n/routing";
 import type { DownloadResourceDTO, RelatedEntryLink } from "../lib/types.ts";
+import { PUBLIC_ENTRY_VISIBILITY_SQL } from "./public-visibility.ts";
 
 const MAX_RELATED_PER_DOWNLOAD = 5;
 const DEFAULT_PERMALINK_FORMAT = "/posts/:slug";
-// Only surface published, publicly listed, and non-password-protected entries on /downloads.
-const PUBLIC_ENTRY_VISIBILITY_SQL =
-  "e.status = 'published' AND e.listed = 1 AND e.password_hash IS NULL AND (e.published_at IS NULL OR e.published_at <= ?)";
 
 export function readPermalinkFormatFromSite(
   siteLike: Record<string, unknown> | undefined,
